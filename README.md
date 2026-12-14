@@ -1,35 +1,50 @@
 # Mega Follow
 
-Satu app simple buat follow-back manual. Bukan bot.
+Satu app buat follow-back manual **batch**, bukan bot. Metode lama
+(buka profil satu-satu, tunggu loading, balik, ulangi) diganti grid tile.
 
-## Cara pakai (sesimple ini)
+## Cara pakai
 
-1. Buka **mega-follow.exe**.
-2. Tempel link live atau ketik username host **sekali**, klik **Mulai**.
-3. Yang komen `fb / 999 / 9999 / done / follback / followback / amanah`
+1. Buka **mega-follow.exe**, tempel link live / username host **sekali**,
+   klik **Mulai baca live**.
+2. Yang komen `fb / 999 / 9999 / done / follback / followback / amanah`
    masuk antrean sendiri. Yang sudah pernah masuk / sudah difollow /
-   sudah diskip **tidak masuk lagi**, tersimpan lokal antar sesi dan antar live.
-4. Layar utama cuma satu kartu target: foto, nama, @username, komennya.
-   Klik **Buka & Follow** → profil terbuka di jendela TikTok tertanam →
-   login TikTok web di situ (sekali saja) → tap **Follow** manual.
-5. Balik ke app, tekan **Space** = Sudah + target berikutnya. **Skip** buat lewati.
-6. Counter hari ini/batas dan timer jeda ada di atas. Ganti akun pencatatan
-   lewat dropdown kecil. Statistik + cocokkan followback di tab kedua.
-7. Tombol **Salin komen berikutnya** buat komen bervariasi, kirim manual.
+   sudah diskip **tidak masuk lagi**, tersimpan lokal antar sesi.
+3. **4 profil TikTok tampil sekaligus satu layar** (grid 2x2), 2 target
+   berikutnya di-preload tersembunyi. Antrean visual di kiri: hijau =
+   sedang di tile, biru = preload, titik hijau = profil siap.
+4. Tap **Follow asli** di tiap tile. Pertama kali login TikTok web di
+   tile 1 (sekali saja, sesi dipakai bersama semua tile), lalu klik
+   **Muat ulang tile**.
+5. Beres satu batch → tekan **Space** (atau tombol Batch beres): 4 tile
+   langsung refill, 2 dari preload tanpa loading, sisanya memuat sambil
+   kamu tap tile yang sudah siap. Atau per tile: **✓ Sudah** / tombol
+   **1-4**, **Shift+1-4** = skip, lane itu saja yang refill.
+   Salah tandai? **Urungkan** (Ctrl+Z). **R** = muat ulang tile.
+6. PC terasa berat? Ganti **Tile 2 ringan** (2 tampil + 2 preload).
+   Counter hari ini/batas + timer jeda di kiri atas. Statistik,
+   cocokkan followback, salin komen variasi ada di sidebar.
 
 ## Batasan jujur
 
 - App hanya **membaca** komentar live publik, tanpa login untuk membacanya.
 - **Tidak ada** follow/komen/like otomatis, tidak ada klik otomatis,
   tidak ada injeksi script ke TikTok, tidak ada cookie harvesting.
-  Sesi login TikTok web di jendela profil milikmu sendiri di app lokal.
-- Kalau login TikTok web di webview bermasalah (captcha/blank), fallback:
-  buka profil yang sama di browser biasa, tap Follow di sana, balik tekan Space.
-- Data tersimpan di `mega-follow-data.json` di folder yang sama dengan exe.
-  Jangan hapus file itu kalau tidak mau antrean/dedupe mulai dari nol.
-- Protokol live TikTok tidak resmi (crate piratetok-live-rs); bisa berubah
-  sewaktu-waktu. Batas follow harian di app adalah batas buatanmu sendiri,
-  bukan jaminan aman dari restriksi TikTok — tetap pelan dan wajar.
+  Tombol Follow yang kamu tap adalah tombol asli TikTok di tile;
+  app tidak bisa mendeteksi tap itu, makanya konfirmasi ✓/Space manual.
+- 6 halaman TikTok bersamaan (4 tile + 2 preload) lebih berat dari
+  1 profil: pakai mode 2 tile kalau laptop lag. Shortcut hanya jalan
+  saat fokus di panel app (klik header tile/sidebar dulu setelah tap
+  Follow di dalam tile).
+- Kalau login TikTok web di tile bermasalah (captcha/blank), fallback:
+  buka profil yang sama di browser biasa, tap Follow di sana, balik
+  tandai ✓ di tile-nya.
+- Data tersimpan di `mega-follow-data.json` di folder yang sama dengan
+  exe. Jangan hapus file itu kalau tidak mau antrean/dedupe dari nol.
+- Protokol live TikTok tidak resmi (crate piratetok-live-rs); bisa
+  berubah sewaktu-waktu. Batas follow harian di app adalah batas
+  buatanmu sendiri, bukan jaminan aman dari restriksi TikTok — tetap
+  pelan dan wajar, jeda antar batch.
 
 ## Build
 
