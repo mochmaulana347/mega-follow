@@ -1,6 +1,6 @@
 [package]
 name = "mega-follow"
-version = "2.3.0"
+version = "2.3.1"
 description = "Mega Follow — pendamping follow manual: baca komen live, antrean otomatis, tap Follow manual"
 authors = ["mochmaulana347"]
 edition = "2021"

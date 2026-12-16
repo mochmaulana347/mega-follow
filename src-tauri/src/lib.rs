@@ -659,6 +659,21 @@ const FOLLOW_WATCH_JS: &str = r#"
 })();
 "#;
 
+
+/// Halaman login TikTok (modal QR) lebih tinggi dari tile/panel:
+/// paksa modal bisa scroll dan tidak melebihi tinggi webview,
+/// supaya barcode QR utuh terlihat. Hanya CSS, tanpa klik apa pun.
+const LOGIN_FIT_JS: &str = r#"
+(function(){
+ if(window.__mfFit) return; window.__mfFit=1;
+ var st=document.createElement('style');
+ st.textContent='html,body{overflow-y:auto!important}'
+  +'[class*="DivModal"],[class*="ModalContainer"],[class*="LoginContainer"],[class*="DivLogin"]'
+  +'{max-height:98vh!important;overflow-y:auto!important}';
+ (document.head||document.documentElement).appendChild(st);
+})();
+"#;
+
 /// Parse sinyal dari script observasi: (jenis, handle).
 fn parse_follow_signal(url: &str) -> Option<(&str, String)> {
     let rest = url.strip_prefix("https://megafollow.invalid/")?;
@@ -711,6 +726,7 @@ impl Pool {
                     Some((x, y, w, h)) => {
                         let _ = slot.view.set_position(tauri::LogicalPosition::new(x as f64, y as f64));
                         let _ = slot.view.set_size(tauri::LogicalSize::new(w as f64, h as f64));
+                        let _ = slot.view.set_zoom(0.8);
                         let _ = slot.view.show();
                     }
                     None => { let _ = slot.view.hide(); }
@@ -1124,6 +1140,7 @@ async fn ipc(handle: tauri::AppHandle, msg: String) {
                     if let Ok(url) = url_str.parse() { let _ = view.navigate(url); }
                     let _ = view.set_position(tauri::LogicalPosition::new(rect.0, rect.1));
                     let _ = view.set_size(tauri::LogicalSize::new(rect.2, rect.3));
+                    let _ = view.set_zoom(0.8);
                     let _ = view.show();
                 }
                 None => {
@@ -1136,7 +1153,7 @@ async fn ipc(handle: tauri::AppHandle, msg: String) {
                         "tracker",
                         tauri::WebviewUrl::External(url_str.parse().unwrap()))
                         .data_directory(dir)
-                        .initialization_script(FOLLOW_WATCH_JS)
+                        .initialization_script(format!("{FOLLOW_WATCH_JS}\n{LOGIN_FIT_JS}"))
                         .on_navigation(move |url| {
                             let u = url.to_string();
                             if let Some(rest) = u.strip_prefix("https://megafollow.invalid/list/") {
@@ -1184,7 +1201,7 @@ async fn ipc(handle: tauri::AppHandle, msg: String) {
                     match m.window.add_child(builder,
                         tauri::LogicalPosition::new(rect.0, rect.1),
                         tauri::LogicalSize::new(rect.2, rect.3)) {
-                        Ok(view) => { *view_guard = Some(view); *acc_guard = Some(index); }
+                        Ok(view) => { let _ = view.set_zoom(0.8); *view_guard = Some(view); *acc_guard = Some(index); }
                         Err(e) => eprintln!("[error] webview tracker: {e}"),
                     }
                 }
@@ -1198,7 +1215,8 @@ async fn ipc(handle: tauri::AppHandle, msg: String) {
                     if w > 50.0 && h > 50.0 {
                         let _ = view.set_position(tauri::LogicalPosition::new(x, y));
                         let _ = view.set_size(tauri::LogicalSize::new(w, h));
-                        let _ = view.show();
+                        let _ = view.set_zoom(0.8);
+                    let _ = view.show();
                     }
                 }
             }
@@ -1281,7 +1299,8 @@ async fn ipc(handle: tauri::AppHandle, msg: String) {
                         }
                         let _ = view.set_position(tauri::LogicalPosition::new(rect.0, rect.1));
                         let _ = view.set_size(tauri::LogicalSize::new(rect.2, rect.3));
-                        let _ = view.show();
+                        let _ = view.set_zoom(0.8);
+                    let _ = view.show();
                     }
                     None => {
                         println!("[chat] panel dibuka, memuat live @{host} (lazy)");
@@ -1289,11 +1308,12 @@ async fn ipc(handle: tauri::AppHandle, msg: String) {
                             "livechat",
                             tauri::WebviewUrl::External(
                                 format!("https://www.tiktok.com/@{host}/live").parse().unwrap()))
-                            .data_directory(m.webview_dir.clone());
+                            .data_directory(m.webview_dir.clone())
+                            .initialization_script(LOGIN_FIT_JS);
                         match m.window.add_child(builder,
                             tauri::LogicalPosition::new(rect.0, rect.1),
                             tauri::LogicalSize::new(rect.2, rect.3)) {
-                            Ok(view) => { *chat = Some(view); *chat_host = host; }
+                            Ok(view) => { let _ = view.set_zoom(0.8); *chat = Some(view); *chat_host = host; }
                             Err(e) => eprintln!("[error] panel chat: {e}"),
                         }
                     }
@@ -1308,7 +1328,8 @@ async fn ipc(handle: tauri::AppHandle, msg: String) {
                     if w > 50.0 && h > 50.0 {
                         let _ = view.set_position(tauri::LogicalPosition::new(x, y));
                         let _ = view.set_size(tauri::LogicalSize::new(w, h));
-                        let _ = view.show();
+                        let _ = view.set_zoom(0.8);
+                    let _ = view.show();
                     }
                 }
             }
@@ -1384,7 +1405,7 @@ pub fn run() {
                     format!("tile{idx}"),
                     tauri::WebviewUrl::External("about:blank".parse().unwrap()))
                     .data_directory(webview_dir.clone())
-                    .initialization_script(FOLLOW_WATCH_JS)
+                    .initialization_script(format!("{FOLLOW_WATCH_JS}\n{LOGIN_FIT_JS}"))
                     .on_navigation({
                         let nav_handle = handle.clone();
                         move |url| {
