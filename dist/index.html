@@ -17,6 +17,11 @@
 #trackerPanel.open{display:flex}
 #gridWrap{display:none;height:55%}
 #gridWrap.open{display:block}
+#tabs{display:flex;gap:8px}
+#tabs button{padding:10px 18px;font-size:15px}
+#tabs button.on{background:var(--acc);color:#04231b;border:0}
+.tabpage{display:none;flex:1;min-height:0;flex-direction:column;gap:10px}
+.tabpage.open{display:flex}
 #grid{display:grid;gap:10px}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.grow{flex:1}.mut{color:var(--mut)}.small{font-size:12.5px}
 button,input,select,textarea{background:#0f131b;color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:9px 11px;font:inherit}
@@ -93,17 +98,33 @@ details{margin-top:12px}summary{cursor:pointer;font-weight:700}
  </details>
 </div>
 <div id="stage">
+<div id="tabs">
+<button id="tabTracker" class="on">📊 Tracker</button>
+<button id="tabFollow">⚡ Mega Follow</button>
+<button id="tabLog">🧪 Log belajar follow</button>
+</div>
+<div class="tabpage open" id="pageTracker">
 <div class="row"><b style="font-size:17px">Dashboard tracker per akun</b><span class="grow"></span>
 <button id="btnAddTracker">+ Tambah akun</button>
-<button id="btnCounts">↻ Refresh count</button>
-<button id="btnGrid">Tile antrean live</button></div>
+<button id="btnCounts">↻ Refresh count</button></div>
 <div id="dash"></div>
 <div id="trackerPanel"><div class="thead"><span class="badge">👤</span><span class="handle" id="trackerTitle">Profil akun</span><span class="grow"></span>
 <button id="btnGrabFollowing">Ambil daftar Following</button>
 <button id="btnGrabFollowers">Ambil daftar Followers</button>
 <button id="btnTrackerClose">Tutup ✕</button></div>
 <div class="tbody" id="trackerBody">memuat…</div></div>
-<div id="gridWrap"><div id="grid" style="height:100%"></div></div>
+</div>
+<div class="tabpage" id="pageFollow">
+<div class="row"><b style="font-size:17px">Mega Follow — antrean live, tap Follow manual, auto-next</b></div>
+<div id="gridWrap" class="open" style="flex:1;height:auto"><div id="grid" style="height:100%"></div></div>
+</div>
+<div class="tabpage" id="pageLog">
+<div class="row"><b style="font-size:17px">Log belajar follow</b><span class="grow"></span>
+<button id="btnExportLog">Ekspor log</button>
+<button id="btnClearLog">Bersihkan</button></div>
+<p class="mut small">Hipotesis jujur sejauh ini: <b>follow lewat web ditolak server TikTok diam-diam</b> (tombol berubah Following tapi Following count tidak nambah), sedangkan <b>unfollow jalan</b>. Log ini mencatat tiap tap Follow manualmu: tombol berubah atau tidak, count sebelum/sesudah, berhasil/ditolak — biar kamu bisa pelajari polanya sendiri (jeda antar follow, akun, jam). Ini observasi saja, bukan bypass.</p>
+<div id="logList" style="overflow-y:auto"></div>
+</div>
 <div id="chatPanel"><div class="thead"><span class="badge">💬</span><span class="handle">Chat live — ketik &amp; kirim sendiri</span><span class="grow"></span>
 <button id="btn999" class="primary">Salin 999</button>
 <button id="btnChatClose">Tutup ✕</button></div>
@@ -222,6 +243,8 @@ window.render=function(s){S=s;
  $('snapInfo').textContent=s.snapshotDate?('snapshot '+s.snapshotDate+' · following '+s.followingSnap+' · followers '+s.followersSnap):'belum ada snapshot — pakai data lokal';
  $('tracker').innerHTML=(s.tracker||[]).map(t=>`<div class="qrow"><div class="grow"><b>@${esc(t.handle)}</b><div class="c">${t.since?'difollow '+esc(t.since):'tanggal tidak diketahui'}</div></div><button onclick="send({cmd:'openProfile',handle:'${esc(t.handle)}'})">Buka</button></div>`).join('')
   ||'<p class="mut small">Tidak ada yang belum followback di data saat ini.</p>';
+ $('logList').innerHTML=(s.followLog||[]).map(l=>`<div class="qrow"><span class="pill ${l.result==='berhasil'?'ok':l.result==='ditolak'?'bad':'warn'}">${esc(l.result)}</span><div class="grow"><b>@${esc(l.target)}</b> <span class="mut">dari @${esc(l.account)} · ${esc(l.time)}</span><div class="c">tombol ${l.buttonChanged?'berubah Following':'tetap'} · following ${l.before==null?'?':l.before} → ${l.after==null?'?':l.after}</div></div></div>`).join('')
+  ||'<p class="mut small">Belum ada percobaan follow tercatat. Tap Follow manual di tab Mega Follow, hasilnya masuk sini.</p>';
  $('tpl').textContent=s.template;
  $('limit').value=s.limit;$('paceIn').value=s.pace;
  $('statBox').innerHTML=`<b>${esc(s.accounts[s.active]||'')}</b>
@@ -241,7 +264,6 @@ $('btnGrabFollowing').onclick=()=>{toast('Membaca daftar Following yang tampil�
 $('btnGrabFollowers').onclick=()=>{toast('Membaca daftar Followers yang tampil… scroll otomatis ±15 dtk');send({cmd:'trackerGrab',kind:'followers'})};
 $('btnAddTracker').onclick=()=>{const v=prompt('Username TikTok akun baru, contoh @semenitau');if(v)send({cmd:'addTrackerAccount',username:v})};
 $('btnCounts').onclick=()=>send({cmd:'refreshCounts'});
-$('btnGrid').onclick=()=>{const w=$('gridWrap');w.className=w.className==='open'?'':'open';tileKey='';if(S)render(S)};
 $('btnChat').onclick=()=>setChat(!chatOpen);
 $('btnChatClose').onclick=()=>setChat(false);
 $('btn999').onclick=async()=>{try{await navigator.clipboard.writeText('999');toast('999 tersalin — paste Ctrl+V di kolom chat, lalu kirim sendiri')}catch(e){toast('Ketik 999 manual di kolom chat')}};
@@ -264,5 +286,23 @@ document.addEventListener('keydown',e=>{
  else if(e.key.toLowerCase()==='r')send({cmd:'reload'});
 });
 document.addEventListener('click',e=>{if(e.target.tagName==='BUTTON')e.target.blur()});
+$('pageFollow').appendChild($('chatPanel'));
+function setTab(name){
+ ['Tracker','Follow','Log'].forEach(n=>{
+  $('tab'+n).className=n===name?'on':'';
+  $('page'+n).className='tabpage'+(n===name?' open':'');
+ });
+ tileKey='';dashKey='';lastTrackerRect='';lastChatRect='';
+ if(S)render(S);
+}
+$('tabTracker').onclick=()=>setTab('Tracker');
+$('tabFollow').onclick=()=>setTab('Follow');
+$('tabLog').onclick=()=>setTab('Log');
+$('btnClearLog').onclick=()=>{if(confirm('Bersihkan log belajar?'))send({cmd:'clearLog'})};
+$('btnExportLog').onclick=async()=>{
+ const lines=(S&&S.followLog||[]).map(l=>[l.time,l.account,l.target,l.buttonChanged?'tombol-berubah':'tombol-tetap',l.before,l.after,l.result].join('\t')).join('\n');
+ const text='tanggal\takun\ttarget\ttombol\tsebelum\tsesudah\thasil\n'+lines;
+ try{await navigator.clipboard.writeText(text);toast('Log tersalin, paste di mana saja')}catch(e){toast('Gagal menyalin log')}
+};
 send({cmd:'ready'});
 </script></body></html>

@@ -104,6 +104,17 @@ impl Account {
     }
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+struct FollowLog {
+    time: String,
+    account: String,
+    target: String,
+    button_changed: bool,
+    count_before: Option<u64>,
+    count_after: Option<u64>,
+    result: String, // berhasil|ditolak|belum-terverifikasi|unfollow
+}
+
 fn default_lanes() -> usize { 1 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -123,13 +134,16 @@ struct Data {
     followers_snapshot: Vec<String>,
     #[serde(default)]
     snapshot_date: String,
+    /// Log diagnostik follow manual buat dipelajari user sendiri.
+    #[serde(default)]
+    follow_log: Vec<FollowLog>,
     accounts: Vec<Account>,
 }
 
 impl Default for Data {
     fn default() -> Self {
         let mk = |name: &str| Account::new(name);
-        Data { active: 0, tpl: 0, lanes: 1, v21_one_tile: true, following_snapshot: Vec::new(), followers_snapshot: Vec::new(), snapshot_date: String::new(), accounts: vec![mk("Tyan @tyan0432"), mk("SemenitTau"), mk("lilache07")] }
+        Data { active: 0, tpl: 0, lanes: 1, v21_one_tile: true, following_snapshot: Vec::new(), followers_snapshot: Vec::new(), snapshot_date: String::new(), follow_log: Vec::new(), accounts: vec![mk("Tyan @tyan0432"), mk("SemenitTau"), mk("lilache07")] }
     }
 }
 
@@ -257,6 +271,10 @@ impl App {
                 "handle": t.handle, "nickname": t.nickname, "avatar": t.avatar, "comment": t.comment,
                 "ready": self.ready.contains(&t.handle.to_lowercase()) })).collect::<Vec<_>>(),
             "tracker": tracker_list(&self.data, acc),
+            "followLog": self.data.follow_log.iter().rev().take(100).map(|l| serde_json::json!({
+                "time": l.time, "account": l.account, "target": l.target,
+                "buttonChanged": l.button_changed, "before": l.count_before,
+                "after": l.count_after, "result": l.result })).collect::<Vec<_>>(),
             "dashboards": self.data.accounts.iter().enumerate().map(|(i, a)| {
                 let notfb = a.notfb();
                 serde_json::json!({
@@ -523,6 +541,19 @@ fn refresh_following(handle: tauri::AppHandle, verify: bool) {
                         s.following_baseline = Some(now);
                     }
                     if let Some((target, before)) = s.pending_check.take() {
+                        let account = s.data.accounts[s.data.active.min(s.data.accounts.len() - 1)].username.clone();
+                        s.data.follow_log.push(FollowLog {
+                            time: today_string(), account, target: target.clone(),
+                            button_changed: true, count_before: Some(before),
+                            count_after: Some(now),
+                            result: if now > before { "berhasil".into() }
+                                else if now < before { "unfollow".into() }
+                                else { "ditolak".into() },
+                        });
+                        if s.data.follow_log.len() > 500 {
+                            let excess = s.data.follow_log.len() - 500;
+                            s.data.follow_log.drain(..excess);
+                        }
                         s.last_follow_status = if now != before {
                             format!("✓ @{target} terverifikasi — following {before} → {now}")
                         } else {
@@ -538,6 +569,7 @@ fn refresh_following(handle: tauri::AppHandle, verify: bool) {
                 }
             }
         }
+        persist(&handle);
         render(&handle);
     });
 }
@@ -1208,6 +1240,10 @@ async fn ipc(handle: tauri::AppHandle, msg: String) {
             }
         }
         "refreshCounts" => refresh_all_counts(handle.clone()),
+        "clearLog" => {
+            m.app.lock().unwrap().data.follow_log.clear();
+            persist(&handle);
+        }
         "match" => {
             let text = data["text"].as_str().unwrap_or("").to_lowercase();
             let set: HashSet<String> = text
