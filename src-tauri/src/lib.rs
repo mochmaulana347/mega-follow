@@ -983,6 +983,7 @@ mod tests {
             comments: 0, error: String::new(), generation: 1,
             ready: HashSet::new(), last_action: Vec::new(),
         };
+        app.data.lanes = 4; // batch diuji di mode 4 tile
         for h in ["a", "b", "c", "d", "e", "f"] {
             assert!(app.add_comment(h, h, "", "fb"));
         }
