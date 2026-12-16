@@ -1153,7 +1153,7 @@ mod tests {
             error: String::new(),
             generation: 1,
             ready: HashSet::new(),
-            last_action: Vec::new(),
+            last_action: Vec::new(), following: None, following_baseline: None, following_handle: String::new(), last_follow_status: String::new(), pending_check: None, suppress_already: HashSet::new(),
         };
         assert!(app.add_comment("andi", "Andi", "", "fb kak"));
         assert!(!app.add_comment("andi", "Andi", "", "999"), "duplikat ditolak");
@@ -1175,7 +1175,7 @@ mod tests {
             error: String::new(),
             generation: 1,
             ready: HashSet::new(),
-            last_action: Vec::new(),
+            last_action: Vec::new(), following: None, following_baseline: None, following_handle: String::new(), last_follow_status: String::new(), pending_check: None, suppress_already: HashSet::new(),
         };
         assert!(app.add_comment("andi", "Andi", "", "fb"));
         assert!(app.add_comment("citra", "Citra", "", "999"));
@@ -1191,7 +1191,7 @@ mod tests {
             error: String::new(),
             generation: 2,
             ready: HashSet::new(),
-            last_action: Vec::new(),
+            last_action: Vec::new(), following: None, following_baseline: None, following_handle: String::new(), last_follow_status: String::new(), pending_check: None, suppress_already: HashSet::new(),
         };
         assert!(!app2.add_comment("andi", "Andi", "", "fb lagi"), "sudah difollow tidak masuk lagi");
         assert!(!app2.add_comment("ANDI", "Andi", "", "999"), "beda kapital tetap duplikat");
