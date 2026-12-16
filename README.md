@@ -5,7 +5,7 @@ Satu app buat follow-back manual **batch**, bukan bot. Metode lama
 
 ## Cara pakai
 
-1. Buka **mega-follow.exe**, tempel link live / username host **sekali**,
+1. Install **Mega Follow** dari installer NSIS, buka aplikasinya, tempel link live / username host **sekali**,
    klik **Mulai baca live**.
 2. Yang komen `fb / 999 / 9999 / done / follback / followback / amanah`
    masuk antrean sendiri. Yang sudah pernah masuk / sudah difollow /
@@ -39,8 +39,10 @@ Satu app buat follow-back manual **batch**, bukan bot. Metode lama
 - Kalau login TikTok web di tile bermasalah (captcha/blank), fallback:
   buka profil yang sama di browser biasa, tap Follow di sana, balik
   tandai ✓ di tile-nya.
-- Data tersimpan di `mega-follow-data.json` di folder yang sama dengan
-  exe. Jangan hapus file itu kalau tidak mau antrean/dedupe dari nol.
+- Login + data tersimpan tetap di `%APPDATA%\com.moga.megafollow`
+  (Tauri v2, identifier `com.moga.megafollow`). Update/reinstall
+  tidak menghapus folder itu, jadi tidak login ulang tiap update.
+  Data versi lama di samping exe dimigrasi otomatis sekali.
 - Protokol live TikTok tidak resmi (crate piratetok-live-rs); bisa
   berubah sewaktu-waktu. Batas follow harian di app adalah batas
   buatanmu sendiri, bukan jaminan aman dari restriksi TikTok — tetap
@@ -48,6 +50,7 @@ Satu app buat follow-back manual **batch**, bukan bot. Metode lama
 
 ## Build
 
-- Binary Windows dibuat GitHub Actions (`.github/workflows/build-windows.yml`).
-- Build sendiri di Windows: pasang Rust dari rustup.rs, jalankan `build.bat`.
-- Tes flow tanpa live asli: `mega-follow.exe --mock`.
+- Installer Windows (NSIS per-user) dibuat GitHub Actions
+  (`.github/workflows/build-windows.yml`).
+- Build sendiri: `npm install && npx tauri build --bundles nsis`.
+- Tes flow tanpa live asli: jalankan exe dengan `--mock`.

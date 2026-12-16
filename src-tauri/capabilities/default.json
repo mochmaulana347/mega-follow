@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Capability hanya untuk webview utama; tile TikTok tidak dapat akses Tauri",
+  "windows": ["main"],
+  "webviews": ["main"],
+  "permissions": ["core:default"]
+}

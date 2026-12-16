@@ -77,7 +77,7 @@ details{margin-top:12px}summary{cursor:pointer;font-weight:700}
 let S=null,paceUntil=0,tileKey='',queueKey='',lastRects='';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function send(o){window.ipc.postMessage(JSON.stringify(o))}
+function send(o){window.__TAURI__.core.invoke('ipc',{msg:JSON.stringify(o)})}
 function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',2400)}
 setInterval(()=>{const r=Math.ceil((paceUntil-Date.now())/1000);$('pace').textContent=r>0?'jeda '+r+' dtk':'jeda siap'},250);
 function sendRects(){

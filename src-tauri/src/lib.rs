@@ -1,27 +1,21 @@
-//! Mega Follow — satu app simple.
+//! Mega Follow — Tauri v2.
 //! 1) Tempel link live / username host sekali, klik Mulai.
 //! 2) Komen fb/999/done/follback masuk antrean sendiri (read-only, tanpa login).
-//! 3) Satu kartu target besar; Buka & Follow membuka profil di webview
-//!    tertanam, user tap Follow MANUAL. Tidak ada klik otomatis,
-//!    tidak ada injeksi script ke TikTok, tidak ada cookie harvesting.
-//! 4) Metode batch tile: 4 profil TikTok tampil sekaligus satu layar
-//!    (grid 2x2) + 2 preload tersembunyi, WebContext/cache/login
-//!    bersama. User tap Follow asli di tiap tile, lalu ✓ per tile
-//!    atau Space = batch beres; lane langsung refill dari preload,
-//!    tidak menunggu loading profil satu-satu.
+//! 3) Grid tile 2x2 (+2 preload) profil TikTok asli; user tap Follow MANUAL.
+//!    Tidak ada klik otomatis, tidak ada injeksi script ke TikTok,
+//!    tidak ada cookie harvesting.
+//! 4) Login persisten: semua webview berbagi satu data_directory tetap di
+//!    folder data aplikasi (%APPDATA%\\com.moga.megafollow), dan data
+//!    antrean/dedupe di folder yang sama. Installer/update tidak
+//!    menyentuh folder itu, jadi login tidak hilang tiap update.
 
 use piratetok_live_rs::structs::TikTokLiveEvent;
 use piratetok_live_rs::TikTokLive;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use tao::{
-    event::{Event, WindowEvent},
-    event_loop::{ControlFlow, EventLoopBuilder},
-    window::WindowBuilder,
-};
-use wry::{PageLoadEvent, WebContext, WebView, WebViewBuilder};
+use std::sync::Mutex;
+use tauri::Manager;
 
 const KEYWORDS: &[&str] = &["fb", "999", "9999", "done", "follback", "followback", "amanah"];
 const TEMPLATES: &[&str] = &[
@@ -237,15 +231,8 @@ fn today_string() -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-fn data_path() -> PathBuf {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join("mega-follow-data.json")))
-        .unwrap_or_else(|| PathBuf::from("mega-follow-data.json"))
-}
-
-fn load_data() -> Data {
-    let mut data: Data = std::fs::read_to_string(data_path())
+fn load_data(path: &PathBuf) -> Data {
+    let mut data: Data = std::fs::read_to_string(path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
@@ -255,9 +242,29 @@ fn load_data() -> Data {
     data
 }
 
-fn save_data(data: &Data) {
+fn save_data(path: &PathBuf, data: &Data) {
     if let Ok(s) = serde_json::to_string_pretty(data) {
-        let _ = std::fs::write(data_path(), s);
+        if let Some(dir) = path.parent() { let _ = std::fs::create_dir_all(dir); }
+        let _ = std::fs::write(path, s);
+    }
+}
+
+/// Migrasi data versi lama (mega-follow-data.json di samping exe / cwd)
+/// ke folder data tetap, sekali saja kalau file baru belum ada.
+fn migrate_old_data(new_path: &PathBuf) {
+    if new_path.exists() { return; }
+    let mut candidates = vec![PathBuf::from("mega-follow-data.json")];
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() { candidates.push(dir.join("mega-follow-data.json")); }
+    }
+    for old in candidates {
+        if old.exists() {
+            if let Some(dir) = new_path.parent() { let _ = std::fs::create_dir_all(dir); }
+            if std::fs::copy(&old, new_path).is_ok() {
+                println!("[data] migrasi data lama dari {}", old.display());
+                return;
+            }
+        }
     }
 }
 
@@ -274,23 +281,13 @@ fn parse_host(input: &str) -> String {
         .collect()
 }
 
-type Shared = Arc<Mutex<App>>;
-enum UserEvent {
-    Refresh,
-    Ipc(String),
-    ProfileLoaded(usize, String),
-}
 
-/// Satu slot profil: child webview yang hidup terus (cache/login awet).
 struct Slot {
-    view: WebView,
+    view: tauri::Webview,
     handle: Option<String>,
     shown: Option<(i64, i64, i64, i64)>,
 }
 
-/// Pool tile: `lanes` slot tampil di grid, 2 slot preload tersembunyi.
-/// Lane yang selesai langsung diisi slot preload (swap bounds, tanpa
-/// reload); slot yang bebas memuat target berikutnya di background.
 struct Pool {
     slots: Vec<Slot>,
     lanes: usize,
@@ -298,23 +295,22 @@ struct Pool {
 }
 
 impl Pool {
-    fn reconcile(&mut self, queue: &[String], state: &Shared) {
-        if self.slots.is_empty() {
-            return;
-        }
+    fn reconcile(&mut self, queue: &[String], app: &Mutex<App>) {
+        if self.slots.is_empty() { return; }
         let current: Vec<Option<String>> = self.slots.iter().map(|s| s.handle.clone()).collect();
         let plan = plan_slots(&current, queue, self.lanes + 2);
         for (i, slot) in self.slots.iter_mut().enumerate() {
             if plan[i] != slot.handle {
                 if let Some(handle) = &plan[i] {
-                    state.lock().unwrap().ready.remove(&handle.to_lowercase());
+                    app.lock().unwrap().ready.remove(&handle.to_lowercase());
                     println!("[tile] slot {i} memuat @{handle} di background");
-                    let _ = slot.view.load_url(&format!("https://www.tiktok.com/@{handle}"));
+                    if let Ok(url) = format!("https://www.tiktok.com/@{handle}").parse() {
+                        let _ = slot.view.navigate(url);
+                    }
                 }
                 slot.handle = plan[i].clone();
             }
         }
-        // Lane i menampilkan queue[i]; slot preload disembunyikan.
         for slot in &mut self.slots {
             let lane = slot.handle.as_ref().and_then(|h| {
                 queue.iter().take(self.lanes).position(|q| q.eq_ignore_ascii_case(h))
@@ -325,45 +321,66 @@ impl Pool {
             if target != slot.shown {
                 match target {
                     Some((x, y, w, h)) => {
-                        let _ = slot.view.set_bounds(wry::Rect {
-                            position: wry::dpi::LogicalPosition::new(x as f64, y as f64).into(),
-                            size: wry::dpi::LogicalSize::new(w as f64, h as f64).into(),
-                        });
-                        let _ = slot.view.set_visible(true);
+                        let _ = slot.view.set_position(tauri::LogicalPosition::new(x as f64, y as f64));
+                        let _ = slot.view.set_size(tauri::LogicalSize::new(w as f64, h as f64));
+                        let _ = slot.view.show();
                     }
-                    None => {
-                        let _ = slot.view.set_visible(false);
-                    }
+                    None => { let _ = slot.view.hide(); }
                 }
                 slot.shown = target;
             }
         }
     }
-    fn reload(&mut self, state: &Shared, only: Option<&str>) {
+    fn reload(&mut self, app: &Mutex<App>, only: Option<&str>) {
         for slot in &self.slots {
             if let Some(handle) = &slot.handle {
                 if only.map(|h| h.eq_ignore_ascii_case(handle)).unwrap_or(true) {
-                    state.lock().unwrap().ready.remove(&handle.to_lowercase());
-                    let _ = slot.view.load_url(&format!("https://www.tiktok.com/@{handle}"));
+                    app.lock().unwrap().ready.remove(&handle.to_lowercase());
+                    if let Ok(url) = format!("https://www.tiktok.com/@{handle}").parse() {
+                        let _ = slot.view.navigate(url);
+                    }
                 }
             }
         }
     }
 }
 
-fn render(main_view: &WebView, state: &Shared) {
-    let view = state.lock().unwrap().view();
-    let _ = main_view.evaluate_script(&format!("window.render({view})"));
+struct Managed {
+    app: Mutex<App>,
+    pool: Mutex<Pool>,
+    data_file: PathBuf,
+    mock: bool,
 }
 
-async fn run_reader(state: Shared, proxy: tao::event_loop::EventLoopProxy<UserEvent>, host: String, generation: u64) {
+fn render(handle: &tauri::AppHandle) {
+    let m = handle.state::<Managed>();
+    let view = m.app.lock().unwrap().view();
+    if let Some(main) = handle.get_webview("main") {
+        let _ = main.eval(format!("window.render({view})"));
+    }
+}
+
+fn refresh(handle: &tauri::AppHandle) {
+    let m = handle.state::<Managed>();
+    let queue = m.app.lock().unwrap().queue_handles();
+    m.pool.lock().unwrap().reconcile(&queue, &m.app);
+    render(handle);
+}
+
+fn persist(handle: &tauri::AppHandle) {
+    let m = handle.state::<Managed>();
+    let d = m.app.lock().unwrap().data.clone();
+    save_data(&m.data_file, &d);
+}
+
+async fn run_reader(app_handle: tauri::AppHandle, host: String, generation: u64) {
     let mut attempts = 0;
     loop {
         attempts += 1;
         match TikTokLive::builder(&host).connect().await {
             Ok(mut stream) => {
                 {
-                    let mut s = state.lock().unwrap();
+                    let m = app_handle.state::<Managed>(); let mut s = m.app.lock().unwrap();
                     if s.generation != generation {
                         return;
                     }
@@ -371,9 +388,9 @@ async fn run_reader(state: Shared, proxy: tao::event_loop::EventLoopProxy<UserEv
                     s.error.clear();
                 }
                 println!("[live] Terhubung ke live @{host} (read-only)");
-                let _ = proxy.send_event(UserEvent::Refresh);
+                refresh(&app_handle);
                 loop {
-                    if state.lock().unwrap().generation != generation {
+                    if app_handle.state::<Managed>().app.lock().unwrap().generation != generation {
                         return;
                     }
                     match stream.next_event().await {
@@ -390,19 +407,19 @@ async fn run_reader(state: Shared, proxy: tao::event_loop::EventLoopProxy<UserEv
                                 None => (String::new(), String::new(), String::new()),
                             };
                             println!("[komen] @{handle}: {}", msg.comment);
-                            let added = state.lock().unwrap().add_comment(&handle, &nickname, &avatar, &msg.comment);
+                            let added = app_handle.state::<Managed>().app.lock().unwrap().add_comment(&handle, &nickname, &avatar, &msg.comment);
                             if added {
-                                save_data(&state.lock().unwrap().data);
+                                { let m=app_handle.state::<Managed>(); let d=m.app.lock().unwrap().data.clone(); save_data(&m.data_file,&d); };
                             }
-                            let _ = proxy.send_event(UserEvent::Refresh);
+                            refresh(&app_handle);
                         }
                         Ok(TikTokLiveEvent::LiveEnded(_)) | Ok(TikTokLiveEvent::Disconnected) => {
-                            let mut s = state.lock().unwrap();
+                            let m = app_handle.state::<Managed>(); let mut s = m.app.lock().unwrap();
                             if s.generation == generation {
                                 s.status = "ended".into();
                             }
                             println!("[live] Live berakhir / terputus.");
-                            let _ = proxy.send_event(UserEvent::Refresh);
+                            refresh(&app_handle);
                             return;
                         }
                         Ok(_) => {}
@@ -417,43 +434,43 @@ async fn run_reader(state: Shared, proxy: tao::event_loop::EventLoopProxy<UserEv
                 let msg = e.to_string();
                 let low = msg.to_lowercase();
                 if low.contains("not live") || low.contains("offline") || low.contains("not online") || low.contains("not found") {
-                    let mut s = state.lock().unwrap();
+                    let m = app_handle.state::<Managed>(); let mut s = m.app.lock().unwrap();
                     if s.generation == generation {
                         s.status = "error".into();
                         s.error = format!("@{host} sedang tidak live. Cek link/username host-nya.");
                     }
-                    let _ = proxy.send_event(UserEvent::Refresh);
+                    refresh(&app_handle);
                     return;
                 }
                 if attempts >= 3 {
-                    let mut s = state.lock().unwrap();
+                    let m = app_handle.state::<Managed>(); let mut s = m.app.lock().unwrap();
                     if s.generation == generation {
                         s.status = "error".into();
                         s.error = format!("Gagal connect ke live @{host}: {msg}");
                     }
-                    let _ = proxy.send_event(UserEvent::Refresh);
+                    refresh(&app_handle);
                     return;
                 }
                 println!("[info] Connect gagal ({msg}), coba lagi 5 detik... ({attempts}/3)");
             }
         }
         if attempts >= 3 {
-            let mut s = state.lock().unwrap();
+            let m = app_handle.state::<Managed>(); let mut s = m.app.lock().unwrap();
             if s.generation == generation {
                 s.status = "error".into();
                 s.error = "Koneksi live terputus berulang kali.".into();
             }
-            let _ = proxy.send_event(UserEvent::Refresh);
+            refresh(&app_handle);
             return;
         }
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-        if state.lock().unwrap().generation != generation {
+        if app_handle.state::<Managed>().app.lock().unwrap().generation != generation {
             return;
         }
     }
 }
 
-async fn run_mock(state: Shared, proxy: tao::event_loop::EventLoopProxy<UserEvent>, generation: u64) {
+async fn run_mock(app_handle: tauri::AppHandle, generation: u64) {
     let samples = [
         ("andi.affiliate", "Andi", "fb kak"),
         ("budi.shop", "Budi", "halo semua"),
@@ -464,257 +481,250 @@ async fn run_mock(state: Shared, proxy: tao::event_loop::EventLoopProxy<UserEven
         ("fani.olshop", "Fani", "fb done"),
     ];
     {
-        let mut s = state.lock().unwrap();
+        let m = app_handle.state::<Managed>();
+        let mut s = m.app.lock().unwrap();
         s.status = "live".into();
         s.host = "mock".into();
     }
-    let _ = proxy.send_event(UserEvent::Refresh);
+    refresh(&app_handle);
     for (h, n, c) in samples {
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-        if state.lock().unwrap().generation != generation {
+        if app_handle.state::<Managed>().app.lock().unwrap().generation != generation {
             return;
         }
         println!("[mock-komen] @{h}: {c}");
-        state.lock().unwrap().add_comment(h, n, "", c);
-        let _ = proxy.send_event(UserEvent::Refresh);
+        { let m=app_handle.state::<Managed>(); m.app.lock().unwrap().add_comment(h, n, "", c); }
+        refresh(&app_handle);
     }
 }
 
-fn main() {
+
+#[tauri::command]
+async fn ipc(handle: tauri::AppHandle, msg: String) {
+    let data: serde_json::Value = serde_json::from_str(&msg).unwrap_or_default();
+    let cmd = data["cmd"].as_str().unwrap_or("").to_string();
+    let m = handle.state::<Managed>();
+    match cmd.as_str() {
+        "ready" => {}
+        "start" => {
+            let host = parse_host(data["host"].as_str().unwrap_or(""));
+            if host.is_empty() { return; }
+            let generation = {
+                let mut s = m.app.lock().unwrap();
+                s.host = host.clone();
+                s.status = "connecting".into();
+                s.error.clear();
+                s.comments = 0;
+                s.generation += 1;
+                s.generation
+            };
+            println!("[bridge] Mulai membaca live @{host}");
+            if m.mock {
+                tauri::async_runtime::spawn(run_mock(handle.clone(), generation));
+            } else {
+                tauri::async_runtime::spawn(run_reader(handle.clone(), host, generation));
+            }
+        }
+        "stop" => {
+            let mut s = m.app.lock().unwrap();
+            s.generation += 1;
+            s.status = "idle".into();
+        }
+        "done" | "skip" => {
+            let target = data["handle"].as_str().map(|h| h.to_string())
+                .or_else(|| m.app.lock().unwrap().queue_handles().into_iter().next());
+            if let Some(target) = target {
+                if m.app.lock().unwrap().mark(&target, cmd == "done") { persist(&handle); }
+            }
+        }
+        "batchDone" | "batchSkip" => {
+            let done = m.app.lock().unwrap().batch_mark(cmd == "batchDone");
+            if !done.is_empty() {
+                println!("[batch] {} target ditandai", done.len());
+                persist(&handle);
+            }
+        }
+        "undo" => { if m.app.lock().unwrap().undo_last() { persist(&handle); } }
+        "lanes" => {
+            let v = data["value"].as_u64().unwrap_or(4).clamp(1, 6) as usize;
+            m.pool.lock().unwrap().lanes = v;
+            m.app.lock().unwrap().data.lanes = v;
+            persist(&handle);
+        }
+        "rects" => {
+            if let Some(arr) = data["rects"].as_array() {
+                m.pool.lock().unwrap().rects = arr.iter().filter_map(|r| {
+                    let a = r.as_array()?;
+                    Some((a.first()?.as_f64()?, a.get(1)?.as_f64()?,
+                          a.get(2)?.as_f64()?, a.get(3)?.as_f64()?))
+                }).collect();
+            }
+        }
+        "reload" => m.pool.lock().unwrap().reload(&m.app, data["handle"].as_str()),
+        "account" => {
+            let mut s = m.app.lock().unwrap();
+            if let Some(i) = data["index"].as_u64() {
+                if (i as usize) < s.data.accounts.len() {
+                    s.data.active = i as usize;
+                    drop(s);
+                    persist(&handle);
+                }
+            }
+        }
+        "addAccount" => {
+            let name = data["name"].as_str().unwrap_or("").trim().to_string();
+            if !name.is_empty() {
+                {
+                    let mut s = m.app.lock().unwrap();
+                    s.data.accounts.push(Account { name, limit: 30, pace: 20, targets: Vec::new() });
+                    s.data.active = s.data.accounts.len() - 1;
+                }
+                persist(&handle);
+            }
+        }
+        "limit" => {
+            m.app.lock().unwrap().acc().limit = data["value"].as_u64().unwrap_or(30).clamp(1, 500) as u32;
+            persist(&handle);
+        }
+        "pace" => {
+            m.app.lock().unwrap().acc().pace = data["value"].as_u64().unwrap_or(20).min(600) as u32;
+            persist(&handle);
+        }
+        "nextTemplate" => {
+            let mut s = m.app.lock().unwrap();
+            s.data.tpl = (s.data.tpl + 1) % TEMPLATES.len();
+            drop(s);
+            persist(&handle);
+        }
+        "match" => {
+            let text = data["text"].as_str().unwrap_or("").to_lowercase();
+            let set: HashSet<String> = text
+                .split(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '_'))
+                .filter(|s| s.len() >= 2)
+                .map(|s| s.trim_start_matches('@').to_string())
+                .collect();
+            {
+                let mut s = m.app.lock().unwrap();
+                for t in s.acc().targets.iter_mut() {
+                    if t.status == "follow" && set.contains(&t.handle.to_lowercase()) {
+                        t.status = "followback".into();
+                    }
+                }
+            }
+            persist(&handle);
+        }
+        _ => {}
+    }
+    refresh(&handle);
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
     let mock = std::env::args().any(|a| a == "--mock");
-    let state: Shared = Arc::new(Mutex::new(App {
-        data: load_data(),
-        status: "idle".into(),
-        host: String::new(),
-        comments: 0,
-        error: String::new(),
-        generation: 0,
-        ready: HashSet::new(),
-        last_action: Vec::new(),
-    }));
-    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![ipc])
+        .setup(move |app| {
+            // Folder data tetap berdasarkan identifier aplikasi:
+            // Windows %APPDATA%\com.moga.megafollow — tidak disentuh
+            // installer/update, jadi login + dedupe awet.
+            let data_dir = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&data_dir)?;
+            let data_file = data_dir.join("mega-follow-data.json");
+            migrate_old_data(&data_file);
+            let data = load_data(&data_file);
+            let lanes = data.lanes.clamp(1, 6);
+            app.manage(Managed {
+                app: Mutex::new(App {
+                    data, status: "idle".into(), host: String::new(),
+                    comments: 0, error: String::new(), generation: 0,
+                    ready: HashSet::new(), last_action: Vec::new(),
+                }),
+                pool: Mutex::new(Pool { slots: Vec::new(), lanes, rects: Vec::new() }),
+                data_file,
+                mock,
+            });
+            let webview_dir = data_dir.join("webview");
+            std::fs::create_dir_all(&webview_dir)?;
 
-    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
-    let proxy = event_loop.create_proxy();
+            let window = tauri::window::WindowBuilder::new(app, "main")
+                .title("Mega Follow")
+                .inner_size(1340.0, 900.0)
+                .min_inner_size(1020.0, 640.0)
+                .build()?;
+            let size = window.inner_size()?;
+            let main_builder = tauri::webview::WebviewBuilder::new(
+                "main", tauri::WebviewUrl::App("index.html".into()))
+                .data_directory(webview_dir.clone())
+                .auto_resize();
+            window.add_child(main_builder, tauri::LogicalPosition::new(0.0, 0.0), size)?;
 
-    let main_window = WindowBuilder::new()
-        .with_title("Mega Follow")
-        .with_inner_size(tao::dpi::LogicalSize::new(1340.0, 900.0))
-        .with_min_inner_size(tao::dpi::LogicalSize::new(1020.0, 640.0))
-        .build(&event_loop)
-        .expect("window");
-    // Satu WebContext bersama: login, cookie, dan HTTP cache dipakai
-    // bareng semua webview, jadi slot preload tidak login ulang dan
-    // aset TikTok tidak diunduh ulang tiap profil.
-    let mut context = WebContext::new(None);
-    let ipc_proxy = proxy.clone();
-    let main_view = WebViewBuilder::new_with_web_context(&mut context)
-        .with_html(include_str!("ui.html"))
-        .with_ipc_handler(move |req| {
-            let _ = ipc_proxy.send_event(UserEvent::Ipc(req.body().to_string()));
+            // Enam slot tile: 4 lane grid + 2 preload, semua berbagi
+            // data_directory yang sama = satu sesi login TikTok.
+            let handle = app.handle().clone();
+            let mut slots = Vec::new();
+            for idx in 0..6 {
+                let load_handle = handle.clone();
+                let newwin_handle = handle.clone();
+                let builder = tauri::webview::WebviewBuilder::new(
+                    format!("tile{idx}"),
+                    tauri::WebviewUrl::External("about:blank".parse().unwrap()))
+                    .data_directory(webview_dir.clone())
+                    .on_page_load(move |_webview, payload| {
+                        if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                            let m = load_handle.state::<Managed>();
+                            let slot_handle = m.pool.lock().unwrap().slots.get(idx)
+                                .and_then(|s| s.handle.clone());
+                            if let Some(h) = slot_handle {
+                                if payload.url().to_string().to_lowercase()
+                                    .contains(&format!("/@{}", h.to_lowercase())) {
+                                    println!("[tile] @{h} siap (slot {idx})");
+                                    m.app.lock().unwrap().ready.insert(h.to_lowercase());
+                                    render(&load_handle);
+                                }
+                            }
+                        }
+                    })
+                    .on_new_window(move |url, _features| {
+                        if let Some(view) = newwin_handle.get_webview(&format!("tile{idx}")) {
+                            let _ = view.navigate(url);
+                        }
+                        tauri::webview::NewWindowResponse::Deny
+                    });
+                match window.add_child(builder, tauri::LogicalPosition::new(0.0, 0.0),
+                                       tauri::LogicalSize::new(10.0, 10.0)) {
+                    Ok(view) => {
+                        let _ = view.hide();
+                        slots.push(Slot { view, handle: None, shown: None });
+                    }
+                    Err(e) => eprintln!("[error] tile slot {idx}: {e}"),
+                }
+            }
+            {
+                let m = handle.state::<Managed>();
+                m.pool.lock().unwrap().slots = slots;
+                let queue = m.app.lock().unwrap().queue_handles();
+                if queue.is_empty() {
+                    let pool = m.pool.lock().unwrap();
+                    if let Some(slot) = pool.slots.first() {
+                        println!("[tile] warm-up cache TikTok di background");
+                        if let Ok(url) = "https://www.tiktok.com/".parse() {
+                            let _ = slot.view.navigate(url);
+                        }
+                    }
+                }
+            }
+            refresh(&handle);
+
+            let close_handle = handle.clone();
+            window.on_window_event(move |event| {
+                if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                    persist(&close_handle);
+                }
+            });
+            Ok(())
         })
-        .build(&main_window)
-        .expect("webview utama");
-
-    // Enam slot tile dibuat sekali di awal sebagai child webview
-    // tersembunyi: 4 lane grid + 2 preload (mode ringan 2 lane =
-    // 2 tampil + 2 preload, sisanya cache). Biaya init WebView2
-    // dibayar di startup, bukan saat target pertama muncul.
-    let lanes = state.lock().unwrap().data.lanes.clamp(1, 6);
-    let mut pool = Pool { slots: Vec::new(), lanes, rects: Vec::new() };
-    for idx in 0..6 {
-        let load_proxy = proxy.clone();
-        let view = WebViewBuilder::new_with_web_context(&mut context)
-            .with_url("about:blank")
-            .with_visible(false)
-            .with_bounds(wry::Rect {
-                position: wry::dpi::LogicalPosition::new(0.0, 0.0).into(),
-                size: wry::dpi::LogicalSize::new(10.0, 10.0).into(),
-            })
-            .with_on_page_load_handler(move |event, url| {
-                if matches!(event, PageLoadEvent::Finished) {
-                    let _ = load_proxy.send_event(UserEvent::ProfileLoaded(idx, url));
-                }
-            })
-            .build_as_child(&main_window);
-        match view {
-            Ok(view) => pool.slots.push(Slot { view, handle: None, shown: None }),
-            Err(e) => eprintln!("[error] tile slot {idx}: {e}"),
-        }
-    }
-    // Preload langsung target terdepan dari antrean tersimpan;
-    // kalau kosong, warm-up cache/DNS/sesi lewat homepage TikTok.
-    let queue = state.lock().unwrap().queue_handles();
-    if queue.is_empty() {
-        if let Some(slot) = pool.slots.first() {
-            println!("[tile] warm-up cache TikTok di background");
-            let _ = slot.view.load_url("https://www.tiktok.com/");
-        }
-    } else {
-        pool.reconcile(&queue, &state);
-    }
-    let _context = context; // jaga WebContext tetap hidup selama app jalan
-
-    event_loop.run(move |event, _target, control_flow| {
-        *control_flow = ControlFlow::Wait;
-        match event {
-            Event::UserEvent(UserEvent::Refresh) => {
-                // Target baru masuk: preload jalan sendiri di background
-                // tanpa mencuri fokus dari jendela yang sedang dipakai.
-                let queue = state.lock().unwrap().queue_handles();
-                pool.reconcile(&queue, &state);
-                render(&main_view, &state);
-            }
-            Event::UserEvent(UserEvent::ProfileLoaded(idx, url)) => {
-                if let Some(handle) = pool.slots.get(idx).and_then(|s| s.handle.clone()) {
-                    if url.to_lowercase().contains(&format!("/@{}", handle.to_lowercase())) {
-                        println!("[tile] @{handle} siap (slot {idx})");
-                        state.lock().unwrap().ready.insert(handle.to_lowercase());
-                        render(&main_view, &state);
-                    }
-                }
-            }
-            Event::UserEvent(UserEvent::Ipc(msg)) => {
-                let data: serde_json::Value = serde_json::from_str(&msg).unwrap_or_default();
-                let cmd = data["cmd"].as_str().unwrap_or("");
-                match cmd {
-                    "ready" => {}
-                    "start" => {
-                        let host = parse_host(data["host"].as_str().unwrap_or(""));
-                        if host.is_empty() {
-                            return;
-                        }
-                        let generation = {
-                            let mut s = state.lock().unwrap();
-                            s.host = host.clone();
-                            s.status = "connecting".into();
-                            s.error.clear();
-                            s.comments = 0;
-                            s.generation += 1;
-                            s.generation
-                        };
-                        println!("[bridge] Mulai membaca live @{host}");
-                        let (st, px) = (state.clone(), proxy.clone());
-                        if mock {
-                            runtime.spawn(run_mock(st, px, generation));
-                        } else {
-                            runtime.spawn(run_reader(st, px, host, generation));
-                        }
-                    }
-                    "stop" => {
-                        let mut s = state.lock().unwrap();
-                        s.generation += 1;
-                        s.status = "idle".into();
-                    }
-                    "done" | "skip" => {
-                        let handle = data["handle"].as_str().map(|h| h.to_string())
-                            .or_else(|| state.lock().unwrap().queue_handles().into_iter().next());
-                        if let Some(handle) = handle {
-                            let mut s = state.lock().unwrap();
-                            if s.mark(&handle, cmd == "done") {
-                                save_data(&s.data);
-                            }
-                        }
-                    }
-                    "batchDone" | "batchSkip" => {
-                        let mut s = state.lock().unwrap();
-                        let done = s.batch_mark(cmd == "batchDone");
-                        if !done.is_empty() {
-                            println!("[batch] {} target ditandai {}", done.len(),
-                                if cmd == "batchDone" { "sudah follow" } else { "skip" });
-                            save_data(&s.data);
-                        }
-                    }
-                    "undo" => {
-                        let mut s = state.lock().unwrap();
-                        if s.undo_last() {
-                            save_data(&s.data);
-                        }
-                    }
-                    "lanes" => {
-                        let v = data["value"].as_u64().unwrap_or(4).clamp(1, 6) as usize;
-                        pool.lanes = v;
-                        let mut s = state.lock().unwrap();
-                        s.data.lanes = v;
-                        save_data(&s.data);
-                    }
-                    "rects" => {
-                        if let Some(arr) = data["rects"].as_array() {
-                            pool.rects = arr.iter().filter_map(|r| {
-                                let a = r.as_array()?;
-                                Some((a.first()?.as_f64()?, a.get(1)?.as_f64()?,
-                                      a.get(2)?.as_f64()?, a.get(3)?.as_f64()?))
-                            }).collect();
-                        }
-                    }
-                    "reload" => pool.reload(&state, data["handle"].as_str()),
-                    "account" => {
-                        let mut s = state.lock().unwrap();
-                        if let Some(i) = data["index"].as_u64() {
-                            if (i as usize) < s.data.accounts.len() {
-                                s.data.active = i as usize;
-                                save_data(&s.data);
-                            }
-                        }
-                    }
-                    "addAccount" => {
-                        let name = data["name"].as_str().unwrap_or("").trim().to_string();
-                        if !name.is_empty() {
-                            let mut s = state.lock().unwrap();
-                            s.data.accounts.push(Account { name, limit: 30, pace: 20, targets: Vec::new() });
-                            s.data.active = s.data.accounts.len() - 1;
-                            save_data(&s.data);
-                        }
-                    }
-                    "limit" => {
-                        let mut s = state.lock().unwrap();
-                        s.acc().limit = data["value"].as_u64().unwrap_or(30).clamp(1, 500) as u32;
-                        save_data(&s.data);
-                    }
-                    "pace" => {
-                        let mut s = state.lock().unwrap();
-                        s.acc().pace = data["value"].as_u64().unwrap_or(20).min(600) as u32;
-                        save_data(&s.data);
-                    }
-                    "nextTemplate" => {
-                        let mut s = state.lock().unwrap();
-                        s.data.tpl = (s.data.tpl + 1) % TEMPLATES.len();
-                        save_data(&s.data);
-                    }
-                    "match" => {
-                        let text = data["text"].as_str().unwrap_or("").to_lowercase();
-                        let set: HashSet<String> = text
-                            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '_'))
-                            .filter(|s| s.len() >= 2)
-                            .map(|s| s.trim_start_matches('@').to_string())
-                            .collect();
-                        let mut s = state.lock().unwrap();
-                        for t in s.acc().targets.iter_mut() {
-                            if t.status == "follow" && set.contains(&t.handle.to_lowercase()) {
-                                t.status = "followback".into();
-                            }
-                        }
-                        save_data(&s.data);
-                    }
-                    _ => {}
-                }
-                // Tile selesai/batch beres: lane refill dari preload
-                // (swap bounds), slot bebas preload target berikutnya.
-                let queue = state.lock().unwrap().queue_handles();
-                pool.reconcile(&queue, &state);
-                if cmd != "rects" {
-                    render(&main_view, &state);
-                }
-            }
-            Event::WindowEvent { event: WindowEvent::CloseRequested, window_id, .. } => {
-                if window_id == main_window.id() {
-                    save_data(&state.lock().unwrap().data);
-                    *control_flow = ControlFlow::Exit;
-                }
-            }
-            _ => {}
-        }
-    });
+        .run(tauri::generate_context!())
+        .expect("error while running Mega Follow");
 }
 
 #[cfg(test)]

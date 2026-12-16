@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Capability hanya untuk webview utama; tile TikTok tidak dapat akses Tauri","local":true,"windows":["main"],"webviews":["main"],"permissions":["core:default"]}}

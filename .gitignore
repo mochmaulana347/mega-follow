@@ -1,2 +1,4 @@
 target/
+src-tauri/target/
+node_modules/
 mega-follow-data.json
