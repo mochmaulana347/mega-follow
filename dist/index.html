@@ -49,9 +49,9 @@ details{margin-top:12px}summary{cursor:pointer;font-weight:700}
  <div class="row" style="margin-top:8px">
   <button id="btnUndo" class="grow">↩ Urungkan</button>
   <button id="btnReload" class="grow">↻ Muat ulang tile</button>
-  <label class="small mut">Tile <select id="lanes"><option value="2">2 ringan</option><option value="4">4 batch</option></select></label>
+  <label class="small mut">Tile <select id="lanes"><option value="1">1 tile (auto-next)</option><option value="2">2 ringan</option><option value="4">4 batch</option></select></label>
  </div>
- <p class="mut small">Cara paling efisien: tap <b>Follow asli</b> di tiap tile (4 profil sekaligus satu layar, 2 berikutnya sudah preload). Beres semua → <b>Space</b>. Atau ✓ per tile / tombol <b>1–4</b> (Shift+1–4 = skip), lane langsung refill dari preload. Login TikTok sekali di tile 1, lalu <b>Muat ulang tile</b>. App tidak follow otomatis.</p>
+ <p class="mut small">Tap <b>Follow asli</b> di tile — begitu tombol berubah Following, tile <b>otomatis ganti ke akun berikutnya</b>, tidak usah pencet Selesai. Akun yang sudah difollow otomatis dilewati. <b>Skip</b> / Shift+1 buat lewati manual, ✓ / Space tetap ada buat cadangan. Login TikTok sekali di tile 1, lalu <b>Muat ulang tile</b>. App tidak pernah mengklik Follow sendiri.</p>
 
  <div class="row"><b>Antrean</b><span class="mut small">hijau = di tile · biru = preload · titik = profil siap</span></div>
  <div id="queue"></div>
@@ -104,7 +104,7 @@ window.render=function(s){S=s;
  const lanes=s.queueList.slice(0,s.lanes);
  const key=s.lanes+'|'+lanes.map(t=>t.handle).join(',');
  if(key!==tileKey){tileKey=key;
-  $('grid').style.gridTemplateColumns=s.lanes<=2?'1fr 1fr':'1fr 1fr';
+  $('grid').style.gridTemplateColumns=s.lanes===1?'1fr':'1fr 1fr';
   $('grid').style.gridTemplateRows=s.lanes<=2?'1fr':'1fr 1fr';
   let html='';
   for(let i=0;i<s.lanes;i++){const t=lanes[i];

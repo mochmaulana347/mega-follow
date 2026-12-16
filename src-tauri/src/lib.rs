@@ -1,8 +1,10 @@
 //! Mega Follow — Tauri v2.
 //! 1) Tempel link live / username host sekali, klik Mulai.
 //! 2) Komen fb/999/done/follback masuk antrean sendiri (read-only, tanpa login).
-//! 3) Grid tile 2x2 (+2 preload) profil TikTok asli; user tap Follow MANUAL.
-//!    Tidak ada klik otomatis, tidak ada injeksi script ke TikTok,
+//! 3) Tile profil TikTok asli (default 1 tile, +preload); user tap
+//!    Follow MANUAL. Script observasi kecil hanya mendeteksi klik
+//!    user (isTrusted) + perubahan tombol jadi Following, lalu tile
+//!    otomatis lanjut ke akun berikutnya. Tidak ada klik otomatis,
 //!    tidak ada cookie harvesting.
 //! 4) Login persisten: semua webview berbagi satu data_directory tetap di
 //!    folder data aplikasi (%APPDATA%\\com.moga.megafollow), dan data
@@ -44,7 +46,7 @@ struct Account {
     targets: Vec<Target>,
 }
 
-fn default_lanes() -> usize { 4 }
+fn default_lanes() -> usize { 1 }
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Data {
@@ -52,13 +54,16 @@ struct Data {
     tpl: usize,
     #[serde(default = "default_lanes")]
     lanes: usize,
+    /// Migrasi v2.1: sekali saja paksa mode 1 tile (permintaan user).
+    #[serde(default)]
+    v21_one_tile: bool,
     accounts: Vec<Account>,
 }
 
 impl Default for Data {
     fn default() -> Self {
         let mk = |name: &str| Account { name: name.into(), limit: 30, pace: 20, targets: Vec::new() };
-        Data { active: 0, tpl: 0, lanes: 4, accounts: vec![mk("Tyan @tyan0432"), mk("SemenitTau"), mk("lilache07")] }
+        Data { active: 0, tpl: 0, lanes: 1, v21_one_tile: true, accounts: vec![mk("Tyan @tyan0432"), mk("SemenitTau"), mk("lilache07")] }
     }
 }
 
@@ -236,8 +241,12 @@ fn load_data(path: &PathBuf) -> Data {
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
-    if data.lanes != 2 && data.lanes != 4 {
-        data.lanes = 4;
+    if !data.v21_one_tile {
+        data.lanes = 1;
+        data.v21_one_tile = true;
+    }
+    if ![1, 2, 4].contains(&data.lanes) {
+        data.lanes = 1;
     }
     data
 }
@@ -281,6 +290,73 @@ fn parse_host(input: &str) -> String {
         .collect()
 }
 
+
+
+/// Script observasi di tile profil. TIDAK pernah mengklik apa pun:
+/// hanya mendengar klik asli user (isTrusted) pada tombol Follow dan
+/// mengamati tombol berubah jadi Following/Friends, lalu memberi
+/// sinyal ke Rust lewat navigasi ke domain penanda yang dicegat
+/// on_navigation. Akun yang sudah difollow langsung disinyalkan
+/// "already" supaya tile lanjut tanpa loop.
+const FOLLOW_WATCH_JS: &str = r#"
+(function(){
+ if(window.__mfWatch) return; window.__mfWatch=1;
+ var FOLLOW=['follow','follow back','ikuti','ikuti balik'];
+ var DONE=['following','friends','mengikuti','teman'];
+ function handle(){var m=location.pathname.match(/^\/@([A-Za-z0-9._]+)/);return m?m[1].toLowerCase():null}
+ function btn(){
+   var b=document.querySelector('[data-e2e="follow-button"]');
+   if(b) return b;
+   var els=document.querySelectorAll('button');
+   for(var i=0;i<els.length;i++){var t=(els[i].textContent||'').trim().toLowerCase();
+     if(FOLLOW.indexOf(t)>=0||DONE.indexOf(t)>=0) return els[i];}
+   return null;
+ }
+ function state(){var b=btn();if(!b)return null;
+   var t=(b.textContent||'').trim().toLowerCase();
+   if(DONE.indexOf(t)>=0)return 'done';
+   if(FOLLOW.indexOf(t)>=0)return 'follow';
+   return null;}
+ var sentFor=null, clickedFor=null, clickAt=0;
+ function signal(kind,h){
+   if(!h||sentFor===h+kind)return; sentFor=h+kind;
+   location.href='https://megafollow.invalid/'+kind+'/'+encodeURIComponent(h);
+ }
+ function check(){
+   var h=handle(); if(!h)return;
+   var st=state(); if(!st)return;
+   if(st==='done'){
+     if(clickedFor===h) signal('followed',h);
+     else signal('already',h);
+   }
+ }
+ document.addEventListener('click',function(e){
+   if(!e.isTrusted)return;
+   var h=handle(); if(!h)return;
+   var b=btn(); if(!b)return;
+   if(b.contains(e.target)&&state()==='follow'){
+     clickedFor=h; clickAt=Date.now();
+     // Fallback kalau DOM TikTok berubah dan teks tidak terdeteksi:
+     // klik asli user pada Follow + jeda singkat = anggap beres.
+     setTimeout(function(){ if(handle()===h&&clickedFor===h) signal('followed',h); },1400);
+   }
+ },true);
+ new MutationObserver(function(){check()}).observe(document.documentElement,{subtree:true,childList:true,characterData:true});
+ setInterval(check,700);
+ check();
+})();
+"#;
+
+/// Parse sinyal dari script observasi: (jenis, handle).
+fn parse_follow_signal(url: &str) -> Option<(&str, String)> {
+    let rest = url.strip_prefix("https://megafollow.invalid/")?;
+    let (kind, handle) = rest.split_once('/')?;
+    if kind != "followed" && kind != "already" { return None; }
+    let handle: String = handle.chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '_')
+        .collect();
+    if handle.is_empty() { None } else { Some((kind, handle)) }
+}
 
 struct Slot {
     view: tauri::Webview,
@@ -669,6 +745,22 @@ pub fn run() {
                     format!("tile{idx}"),
                     tauri::WebviewUrl::External("about:blank".parse().unwrap()))
                     .data_directory(webview_dir.clone())
+                    .initialization_script(FOLLOW_WATCH_JS)
+                    .on_navigation({
+                        let nav_handle = handle.clone();
+                        move |url| {
+                            if let Some((kind, h)) = parse_follow_signal(&url.to_string()) {
+                                println!("[follow] sinyal {kind} @{h} -> tile lanjut otomatis");
+                                let m = nav_handle.state::<Managed>();
+                                if m.app.lock().unwrap().mark(&h, true) {
+                                    persist(&nav_handle);
+                                }
+                                refresh(&nav_handle);
+                                return false; // cegat navigasi penanda
+                            }
+                            true
+                        }
+                    })
                     .on_page_load(move |_webview, payload| {
                         if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
                             let m = load_handle.state::<Managed>();
@@ -836,6 +928,17 @@ mod tests {
         assert_eq!(app.queue_handles(), vec!["a", "b", "d", "e", "f"]);
         assert!(app.mark("a", false));
         assert_eq!(app.queue_handles(), vec!["b", "d", "e", "f"]);
+    }
+
+    #[test]
+    fn parse_follow_signal_variants() {
+        assert_eq!(parse_follow_signal("https://megafollow.invalid/followed/andi.aff"),
+                   Some(("followed", "andi.aff".to_string())));
+        assert_eq!(parse_follow_signal("https://megafollow.invalid/already/budi"),
+                   Some(("already", "budi".to_string())));
+        assert_eq!(parse_follow_signal("https://www.tiktok.com/@andi"), None);
+        assert_eq!(parse_follow_signal("https://megafollow.invalid/followed/"), None);
+        assert_eq!(parse_follow_signal("https://megafollow.invalid/klik/andi"), None);
     }
 
     #[test]
