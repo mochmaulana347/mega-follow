@@ -7,6 +7,16 @@
 #grid{flex:1;min-height:0}
 #chatPanel{display:none;flex-direction:column;height:42%;background:var(--card);border:2px solid var(--line);border-radius:14px;overflow:hidden}
 #chatPanel.open{display:flex}
+#dash{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px;overflow-y:auto;flex:1;min-height:0;align-content:start}
+.dcard{background:var(--card);border:2px solid var(--line);border-radius:14px;padding:12px}
+.dcard.active{border-color:var(--acc)}
+.dcard h3{margin:0 0 6px;font-size:17px}
+.dstats{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+.dlist{max-height:220px;overflow-y:auto;margin-top:8px}
+#trackerPanel{display:none;flex-direction:column;height:58%;background:var(--card);border:2px solid var(--acc);border-radius:14px;overflow:hidden}
+#trackerPanel.open{display:flex}
+#gridWrap{display:none;height:55%}
+#gridWrap.open{display:block}
 #grid{display:grid;gap:10px}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.grow{flex:1}.mut{color:var(--mut)}.small{font-size:12.5px}
 button,input,select,textarea{background:#0f131b;color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:9px 11px;font:inherit}
@@ -82,14 +92,25 @@ details{margin-top:12px}summary{cursor:pointer;font-weight:700}
   <div style="overflow:auto;max-height:260px;margin-top:8px"><table><thead><tr><th>Username</th><th>Status</th><th>Komen</th></tr></thead><tbody id="rows"></tbody></table></div>
  </details>
 </div>
-<div id="stage"><div id="grid"></div>
+<div id="stage">
+<div class="row"><b style="font-size:17px">Dashboard tracker per akun</b><span class="grow"></span>
+<button id="btnAddTracker">+ Tambah akun</button>
+<button id="btnCounts">↻ Refresh count</button>
+<button id="btnGrid">Tile antrean live</button></div>
+<div id="dash"></div>
+<div id="trackerPanel"><div class="thead"><span class="badge">👤</span><span class="handle" id="trackerTitle">Profil akun</span><span class="grow"></span>
+<button id="btnGrabFollowing">Ambil daftar Following</button>
+<button id="btnGrabFollowers">Ambil daftar Followers</button>
+<button id="btnTrackerClose">Tutup ✕</button></div>
+<div class="tbody" id="trackerBody">memuat…</div></div>
+<div id="gridWrap"><div id="grid" style="height:100%"></div></div>
 <div id="chatPanel"><div class="thead"><span class="badge">💬</span><span class="handle">Chat live — ketik &amp; kirim sendiri</span><span class="grow"></span>
 <button id="btn999" class="primary">Salin 999</button>
 <button id="btnChatClose">Tutup ✕</button></div>
 <div class="tbody" id="chatBody">memuat halaman live…</div></div></div>
 <div id="toast"></div>
 <script>
-let S=null,paceUntil=0,tileKey='',queueKey='',lastRects='',chatOpen=false,lastChatRect='';
+let S=null,paceUntil=0,tileKey='',queueKey='',lastRects='',chatOpen=false,lastChatRect='',trackerOpen=false,lastTrackerRect='',dashKey='';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function send(o){window.__TAURI__.core.invoke('ipc',{msg:JSON.stringify(o)})}
@@ -100,10 +121,21 @@ function sendRects(){
   const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height]});
  const key=JSON.stringify(rects.map(r=>r.map(v=>Math.round(v))));
  if(key!==lastRects){lastRects=key;send({cmd:'rects',rects})}
+ if(trackerOpen){const el=$('trackerBody');if(el){const r=el.getBoundingClientRect();
+  const cr=[r.x,r.y,r.width,r.height];const ck=JSON.stringify(cr.map(v=>Math.round(v)));
+  if(ck!==lastTrackerRect){lastTrackerRect=ck;send({cmd:'trackerRect',rect:cr})}}}
  if(chatOpen){const el=$('chatBody');if(el){const r=el.getBoundingClientRect();
   const cr=[r.x,r.y,r.width,r.height];const ck=JSON.stringify(cr.map(v=>Math.round(v)));
   if(ck!==lastChatRect){lastChatRect=ck;send({cmd:'chatRect',rect:cr})}}}
 }
+function openTracker(index,handle){
+ trackerOpen=true;lastTrackerRect='';
+ $('trackerPanel').className='open';
+ $('trackerTitle').textContent=handle?('Profil @'+handle+' — unfollow tap manual di sini'):'Profil akun — login sekali, tersimpan per akun';
+ requestAnimationFrame(()=>{const r=$('trackerBody').getBoundingClientRect();
+  send({cmd:'trackerOpen',index,handle,rect:[r.x,r.y,r.width,r.height]});sendRects()});
+}
+function closeTracker(){trackerOpen=false;$('trackerPanel').className='';send({cmd:'trackerClose'});tileKey='';if(S)render(S)}
 function chatHost(){return ($('host').value.trim()||(S&&S.host)||'')}
 function setChat(open){
  chatOpen=open;lastChatRect='';
@@ -168,6 +200,25 @@ window.render=function(s){S=s;
    <span class="dot ${t.ready?'ok':''}" title="${t.ready?'profil siap':'memuat'}"></span></div>`).join('')
    ||'<p class="mut small">Belum ada target. Yang komen fb/999/done masuk sendiri.</p>';
  }
+ const dk=JSON.stringify(s.dashboards||[]);
+ if(dk!==dashKey){dashKey=dk;
+  $('dash').innerHTML=(s.dashboards||[]).map(d=>`<div class="dcard ${d.active?'active':''}">
+   <h3>@${esc(d.username||d.name)} ${d.active?'<span class="pill ok">aktif</span>':''}</h3>
+   <div class="dstats">
+    <span class="pill blue">Following ${d.followingCount==null?'tidak terbaca':d.followingCount}</span>
+    <span class="pill blue">Followers ${d.followersCount==null?'tidak terbaca':d.followersCount}</span>
+    <span class="pill warn">Belum follback ${d.notfbCount}${d.delta!=null?' ('+(d.delta>=0?'+':'')+d.delta+' dari snapshot lalu)':''}</span>
+   </div>
+   <div class="mut small">Snapshot ${d.snapshotDate?esc(d.snapshotDate):'belum ada'} · following terbaca ${d.followingSnap} · followers terbaca ${d.followersSnap}</div>
+   <div class="row" style="margin-top:8px">
+    <button class="primary" onclick="openTracker(${d.index},'')">Login / profil akun</button>
+    <button onclick="send({cmd:'account',index:${d.index}})">Aktifkan</button>
+    <button onclick="if(confirm('Hapus akun @${esc(d.username)} dari tracker?'))send({cmd:'deleteAccount',index:${d.index}})">Hapus</button>
+   </div>
+   <div class="dlist">${d.list.map(t=>`<div class="qrow"><div class="grow"><b>@${esc(t.handle)}</b><div class="c">${t.since?'difollow '+esc(t.since):'sejak tidak diketahui'}</div></div><button onclick="openTracker(${d.index},'${esc(t.handle)}')">Buka</button></div>`).join('')
+    ||'<p class="mut small">Belum ada daftar. Login akunnya, buka daftar Following di profil, lalu Ambil daftar Following. Ulangi buat Followers.</p>'}</div>
+  </div>`).join('');
+ }
  $('snapInfo').textContent=s.snapshotDate?('snapshot '+s.snapshotDate+' · following '+s.followingSnap+' · followers '+s.followersSnap):'belum ada snapshot — pakai data lokal';
  $('tracker').innerHTML=(s.tracker||[]).map(t=>`<div class="qrow"><div class="grow"><b>@${esc(t.handle)}</b><div class="c">${t.since?'difollow '+esc(t.since):'tanggal tidak diketahui'}</div></div><button onclick="send({cmd:'openProfile',handle:'${esc(t.handle)}'})">Buka</button></div>`).join('')
   ||'<p class="mut small">Tidak ada yang belum followback di data saat ini.</p>';
@@ -185,6 +236,12 @@ $('btnBatch').onclick=batch;
 $('btnUndo').onclick=()=>send({cmd:'undo'});
 $('btnReload').onclick=()=>send({cmd:'reload'});
 $('lanes').onchange=e=>{tileKey='';send({cmd:'lanes',value:+e.target.value})};
+$('btnTrackerClose').onclick=closeTracker;
+$('btnGrabFollowing').onclick=()=>{toast('Membaca daftar Following yang tampil… scroll otomatis ±15 dtk');send({cmd:'trackerGrab',kind:'following'})};
+$('btnGrabFollowers').onclick=()=>{toast('Membaca daftar Followers yang tampil… scroll otomatis ±15 dtk');send({cmd:'trackerGrab',kind:'followers'})};
+$('btnAddTracker').onclick=()=>{const v=prompt('Username TikTok akun baru, contoh @semenitau');if(v)send({cmd:'addTrackerAccount',username:v})};
+$('btnCounts').onclick=()=>send({cmd:'refreshCounts'});
+$('btnGrid').onclick=()=>{const w=$('gridWrap');w.className=w.className==='open'?'':'open';tileKey='';if(S)render(S)};
 $('btnChat').onclick=()=>setChat(!chatOpen);
 $('btnChatClose').onclick=()=>setChat(false);
 $('btn999').onclick=async()=>{try{await navigator.clipboard.writeText('999');toast('999 tersalin — paste Ctrl+V di kolom chat, lalu kirim sendiri')}catch(e){toast('Ketik 999 manual di kolom chat')}};

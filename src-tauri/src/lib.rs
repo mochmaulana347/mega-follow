@@ -44,6 +44,64 @@ struct Account {
     limit: u32,
     pace: u32,
     targets: Vec<Target>,
+    /// Multi-login tracker: id folder profil webview per akun +
+    /// snapshot following/followers per akun.
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    username: String,
+    #[serde(default)]
+    following_snap: Vec<String>,
+    #[serde(default)]
+    followers_snap: Vec<String>,
+    #[serde(default)]
+    snapshot_date: String,
+    #[serde(default)]
+    prev_notfb: Option<usize>,
+    #[serde(default)]
+    following_count: Option<u64>,
+    #[serde(default)]
+    followers_count: Option<u64>,
+}
+
+impl Account {
+    fn new(name: &str) -> Self {
+        let username = own_handle(name);
+        Account {
+            name: name.into(), limit: 30, pace: 20, targets: Vec::new(),
+            id: username.to_lowercase(), username,
+            following_snap: Vec::new(), followers_snap: Vec::new(),
+            snapshot_date: String::new(), prev_notfb: None,
+            following_count: None, followers_count: None,
+        }
+    }
+    fn notfb(&self) -> Vec<(String, String)> {
+        let followers: HashSet<String> = self.followers_snap.iter()
+            .map(|h| h.to_lowercase()).collect();
+        let mut dates: std::collections::HashMap<String, String> = Default::default();
+        for t in &self.targets {
+            if t.status == "follow" || t.status == "followback" {
+                dates.insert(t.handle.to_lowercase(), t.followed_on.clone());
+            }
+        }
+        let mut handles = self.following_snap.clone();
+        for t in &self.targets {
+            if t.status == "follow" && !handles.iter().any(|h| h.eq_ignore_ascii_case(&t.handle)) {
+                handles.push(t.handle.clone());
+            }
+        }
+        let mut list: Vec<(String, String)> = handles.into_iter()
+            .filter(|h| !followers.contains(&h.to_lowercase()))
+            .map(|h| { let d = dates.get(&h.to_lowercase()).cloned().unwrap_or_default(); (h, d) })
+            .collect();
+        list.sort_by(|a, b| match (a.1.is_empty(), b.1.is_empty()) {
+            (false, false) => a.1.cmp(&b.1),
+            (false, true) => std::cmp::Ordering::Less,
+            (true, false) => std::cmp::Ordering::Greater,
+            _ => a.0.to_lowercase().cmp(&b.0.to_lowercase()),
+        });
+        list
+    }
 }
 
 fn default_lanes() -> usize { 1 }
@@ -70,7 +128,7 @@ struct Data {
 
 impl Default for Data {
     fn default() -> Self {
-        let mk = |name: &str| Account { name: name.into(), limit: 30, pace: 20, targets: Vec::new() };
+        let mk = |name: &str| Account::new(name);
         Data { active: 0, tpl: 0, lanes: 1, v21_one_tile: true, following_snapshot: Vec::new(), followers_snapshot: Vec::new(), snapshot_date: String::new(), accounts: vec![mk("Tyan @tyan0432"), mk("SemenitTau"), mk("lilache07")] }
     }
 }
@@ -199,6 +257,22 @@ impl App {
                 "handle": t.handle, "nickname": t.nickname, "avatar": t.avatar, "comment": t.comment,
                 "ready": self.ready.contains(&t.handle.to_lowercase()) })).collect::<Vec<_>>(),
             "tracker": tracker_list(&self.data, acc),
+            "dashboards": self.data.accounts.iter().enumerate().map(|(i, a)| {
+                let notfb = a.notfb();
+                serde_json::json!({
+                    "index": i, "name": a.name, "username": a.username,
+                    "active": i == self.data.active,
+                    "followingCount": a.following_count,
+                    "followersCount": a.followers_count,
+                    "notfbCount": notfb.len(),
+                    "delta": a.prev_notfb.map(|p| notfb.len() as i64 - p as i64),
+                    "snapshotDate": a.snapshot_date,
+                    "followingSnap": a.following_snap.len(),
+                    "followersSnap": a.followers_snap.len(),
+                    "list": notfb.into_iter().take(100).map(|(h, d)|
+                        serde_json::json!({"handle": h, "since": d})).collect::<Vec<_>>(),
+                })
+            }).collect::<Vec<_>>(),
             "snapshotDate": self.data.snapshot_date,
             "followingSnap": self.data.following_snapshot.len(),
             "followersSnap": self.data.followers_snapshot.len(),
@@ -279,6 +353,17 @@ fn load_data(path: &PathBuf) -> Data {
     if ![1, 2, 4].contains(&data.lanes) {
         data.lanes = 1;
     }
+    for acc in &mut data.accounts {
+        if acc.username.is_empty() { acc.username = own_handle(&acc.name); }
+        if acc.id.is_empty() { acc.id = acc.username.to_lowercase(); }
+    }
+    if data.accounts.is_empty() { data.accounts.push(Account::new("SemenitTau")); }
+    let active = data.active.min(data.accounts.len() - 1);
+    if data.accounts[active].following_snap.is_empty() && !data.following_snapshot.is_empty() {
+        data.accounts[active].following_snap = data.following_snapshot.clone();
+        data.accounts[active].followers_snap = data.followers_snapshot.clone();
+        data.accounts[active].snapshot_date = data.snapshot_date.clone();
+    }
     data
 }
 
@@ -314,7 +399,8 @@ fn migrate_old_data(new_path: &PathBuf) {
 /// sudah difollow) − followers snapshot, urut terlama dulu.
 /// Tanggal dari data lokal kalau ada.
 fn tracker_list(data: &Data, acc: &Account) -> Vec<serde_json::Value> {
-    let followers: HashSet<String> = data.followers_snapshot.iter()
+    let followers_src = if acc.followers_snap.is_empty() { &data.followers_snapshot } else { &acc.followers_snap };
+    let followers: HashSet<String> = followers_src.iter()
         .map(|h| h.to_lowercase()).collect();
     let mut dates: std::collections::HashMap<String, String> = Default::default();
     for t in &acc.targets {
@@ -322,7 +408,7 @@ fn tracker_list(data: &Data, acc: &Account) -> Vec<serde_json::Value> {
             dates.insert(t.handle.to_lowercase(), t.followed_on.clone());
         }
     }
-    let mut handles: Vec<String> = data.following_snapshot.clone();
+    let mut handles: Vec<String> = if acc.following_snap.is_empty() { data.following_snapshot.clone() } else { acc.following_snap.clone() };
     for t in &acc.targets {
         if t.status == "follow" && !handles.iter().any(|h| h.eq_ignore_ascii_case(&t.handle)) {
             handles.push(t.handle.clone());
@@ -357,10 +443,11 @@ fn own_handle(account_name: &str) -> String {
 }
 
 /// Ambil followingCount dari HTML profil publik TikTok.
-fn parse_following_count(html: &str) -> Option<u64> {
+fn parse_count_field(html: &str, field: &str) -> Option<u64> {
+    let needle = format!("\"{field}\":");
     let mut rest = html;
-    while let Some(pos) = rest.find("\"followingCount\":") {
-        let after = &rest[pos + 17..];
+    while let Some(pos) = rest.find(&needle) {
+        let after = &rest[pos + needle.len()..];
         let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
         if !digits.is_empty() {
             return digits.parse().ok();
@@ -368,6 +455,38 @@ fn parse_following_count(html: &str) -> Option<u64> {
         rest = after;
     }
     None
+}
+
+fn parse_following_count(html: &str) -> Option<u64> {
+    parse_count_field(html, "followingCount")
+}
+
+/// Refresh Following/Followers count semua akun dashboard (publik).
+fn refresh_all_counts(handle: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        let usernames: Vec<String> = {
+            let m = handle.state::<Managed>();
+            m.app.lock().unwrap().data.accounts.iter().map(|a| a.username.clone()).collect()
+        };
+        for username in usernames {
+            if username.is_empty() { continue; }
+            let html = ureq::get(&format!("https://www.tiktok.com/@{username}"))
+                .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130 Safari/537.36")
+                .timeout(std::time::Duration::from_secs(12))
+                .call().ok().and_then(|r| r.into_string().ok());
+            if let Some(html) = html {
+                let m = handle.state::<Managed>();
+                let mut s = m.app.lock().unwrap();
+                if let Some(acc) = s.data.accounts.iter_mut()
+                    .find(|a| a.username.eq_ignore_ascii_case(&username)) {
+                    acc.following_count = parse_count_field(&html, "followingCount");
+                    acc.followers_count = parse_count_field(&html, "followerCount");
+                }
+            }
+        }
+        persist(&handle);
+        render(&handle);
+    });
 }
 
 /// Baca following count akun sendiri (publik, read-only, tanpa
@@ -592,6 +711,10 @@ struct Managed {
     webview_dir: PathBuf,
     chat: Mutex<Option<tauri::Webview>>,
     chat_host: Mutex<String>,
+    /// Webview tracker multi-login: hanya satu, lazy, folder profil
+    /// per akun; ditutup/ganti akun = dihancurkan.
+    tracker_view: Mutex<Option<tauri::Webview>>,
+    tracker_account: Mutex<Option<usize>>,
 }
 
 fn render(handle: &tauri::AppHandle) {
@@ -825,7 +948,7 @@ async fn ipc(handle: tauri::AppHandle, msg: String) {
             if !name.is_empty() {
                 {
                     let mut s = m.app.lock().unwrap();
-                    s.data.accounts.push(Account { name, limit: 30, pace: 20, targets: Vec::new() });
+                    s.data.accounts.push(Account::new(&name));
                     s.data.active = s.data.accounts.len() - 1;
                 }
                 persist(&handle);
@@ -857,9 +980,16 @@ async fn ipc(handle: tauri::AppHandle, msg: String) {
                 let mut s = m.app.lock().unwrap();
                 let following = parse_list("following");
                 let followers = parse_list("followers");
-                if !following.is_empty() { s.data.following_snapshot = following; }
-                if !followers.is_empty() { s.data.followers_snapshot = followers; }
+                if !following.is_empty() { s.data.following_snapshot = following.clone(); }
+                if !followers.is_empty() { s.data.followers_snapshot = followers.clone(); }
                 s.data.snapshot_date = today_string();
+                {
+                    let acc = s.acc();
+                    acc.prev_notfb = Some(acc.notfb().len());
+                    if !following.is_empty() { acc.following_snap = following; }
+                    if !followers.is_empty() { acc.followers_snap = followers; }
+                    acc.snapshot_date = today_string();
+                }
                 // Tandai followback lokal dari snapshot followers.
                 let set: HashSet<String> = s.data.followers_snapshot.iter().cloned().collect();
                 for t in s.acc().targets.iter_mut() {
@@ -902,6 +1032,182 @@ async fn ipc(handle: tauri::AppHandle, msg: String) {
                 }
             }
         }
+
+        "addTrackerAccount" => {
+            let username = parse_host(data["username"].as_str().unwrap_or(""));
+            if !username.is_empty() {
+                let mut s = m.app.lock().unwrap();
+                if !s.data.accounts.iter().any(|a| a.username.eq_ignore_ascii_case(&username)) {
+                    s.data.accounts.push(Account::new(&username));
+                    s.data.active = s.data.accounts.len() - 1;
+                }
+                drop(s);
+                persist(&handle);
+                refresh_all_counts(handle.clone());
+            }
+        }
+        "deleteAccount" => {
+            if let Some(i) = data["index"].as_u64() {
+                let mut s = m.app.lock().unwrap();
+                if s.data.accounts.len() > 1 && (i as usize) < s.data.accounts.len() {
+                    s.data.accounts.remove(i as usize);
+                    s.data.active = s.data.active.min(s.data.accounts.len() - 1);
+                }
+                drop(s);
+                persist(&handle);
+            }
+        }
+        "trackerOpen" => {
+            // Buka webview login akun tertentu (lazy, folder per akun).
+            // handle opsional: profil orang buat unfollow manual;
+            // kosong = profil sendiri buat login/ambil daftar.
+            let index = data["index"].as_u64().unwrap_or(0) as usize;
+            let target = data["handle"].as_str().map(parse_host).unwrap_or_default();
+            let (account_id, username) = {
+                let mut s = m.app.lock().unwrap();
+                if index >= s.data.accounts.len() { return; }
+                s.data.active = index;
+                let acc = &s.data.accounts[index];
+                (acc.id.clone(), acc.username.clone())
+            };
+            persist(&handle);
+            let rect = data["rect"].as_array().and_then(|a| {
+                Some((a.first()?.as_f64()?, a.get(1)?.as_f64()?,
+                      a.get(2)?.as_f64()?, a.get(3)?.as_f64()?))
+            }).unwrap_or((0.0, 0.0, 600.0, 500.0));
+            let url_str = if target.is_empty() {
+                format!("https://www.tiktok.com/@{username}")
+            } else {
+                format!("https://www.tiktok.com/@{target}")
+            };
+            let mut view_guard = m.tracker_view.lock().unwrap();
+            let mut acc_guard = m.tracker_account.lock().unwrap();
+            if *acc_guard != Some(index) {
+                if let Some(old) = view_guard.take() { let _ = old.close(); }
+                *acc_guard = None;
+            }
+            match &*view_guard {
+                Some(view) => {
+                    if let Ok(url) = url_str.parse() { let _ = view.navigate(url); }
+                    let _ = view.set_position(tauri::LogicalPosition::new(rect.0, rect.1));
+                    let _ = view.set_size(tauri::LogicalSize::new(rect.2, rect.3));
+                    let _ = view.show();
+                }
+                None => {
+                    let dir = m.webview_dir.parent().unwrap_or(&m.webview_dir)
+                        .join("accounts").join(&account_id);
+                    let _ = std::fs::create_dir_all(&dir);
+                    println!("[tracker] webview akun @{username} dibuka (lazy, folder per akun)");
+                    let nav_handle = handle.clone();
+                    let builder = tauri::webview::WebviewBuilder::new(
+                        "tracker",
+                        tauri::WebviewUrl::External(url_str.parse().unwrap()))
+                        .data_directory(dir)
+                        .initialization_script(FOLLOW_WATCH_JS)
+                        .on_navigation(move |url| {
+                            let u = url.to_string();
+                            if let Some(rest) = u.strip_prefix("https://megafollow.invalid/list/") {
+                                // Daftar following/followers dari halaman sendiri.
+                                if let Some((kind, handles)) = rest.split_once('/') {
+                                    let list: Vec<String> = handles.split(',')
+                                        .map(|h| parse_host(h)).filter(|h| !h.is_empty()).collect();
+                                    println!("[tracker] daftar {kind}: {} akun terbaca", list.len());
+                                    let m = nav_handle.state::<Managed>();
+                                    {
+                                        let mut s = m.app.lock().unwrap();
+                                        let acc = s.acc();
+                                        acc.prev_notfb = Some(acc.notfb().len());
+                                        if kind == "following" { acc.following_snap = list; }
+                                        else if kind == "followers" { acc.followers_snap = list; }
+                                        acc.snapshot_date = today_string();
+                                    }
+                                    persist(&nav_handle);
+                                    refresh(&nav_handle);
+                                }
+                                return false;
+                            }
+                            if let Some((kind, h)) = parse_follow_signal(&u) {
+                                if kind == "unfollowed" {
+                                    note_pending_check(&nav_handle, &h);
+                                    let m = nav_handle.state::<Managed>();
+                                    {
+                                        let mut s = m.app.lock().unwrap();
+                                        let acc = s.acc();
+                                        acc.following_snap.retain(|x| !x.eq_ignore_ascii_case(&h));
+                                        if let Some(t) = acc.targets.iter_mut()
+                                            .find(|t| t.handle.eq_ignore_ascii_case(&h)) {
+                                            t.status = "skip".into();
+                                            t.followed_on.clear();
+                                        }
+                                    }
+                                    persist(&nav_handle);
+                                    refresh_following(nav_handle.clone(), true);
+                                    refresh_all_counts(nav_handle.clone());
+                                }
+                                return false;
+                            }
+                            true
+                        });
+                    match m.window.add_child(builder,
+                        tauri::LogicalPosition::new(rect.0, rect.1),
+                        tauri::LogicalSize::new(rect.2, rect.3)) {
+                        Ok(view) => { *view_guard = Some(view); *acc_guard = Some(index); }
+                        Err(e) => eprintln!("[error] webview tracker: {e}"),
+                    }
+                }
+            }
+        }
+        "trackerRect" => {
+            if let (Some(view), Some(a)) = (&*m.tracker_view.lock().unwrap(), data["rect"].as_array()) {
+                if a.len() == 4 {
+                    let (x, y, w, h) = (a[0].as_f64().unwrap_or(0.0), a[1].as_f64().unwrap_or(0.0),
+                                        a[2].as_f64().unwrap_or(0.0), a[3].as_f64().unwrap_or(0.0));
+                    if w > 50.0 && h > 50.0 {
+                        let _ = view.set_position(tauri::LogicalPosition::new(x, y));
+                        let _ = view.set_size(tauri::LogicalSize::new(w, h));
+                        let _ = view.show();
+                    }
+                }
+            }
+        }
+        "trackerClose" => {
+            if let Some(view) = m.tracker_view.lock().unwrap().take() {
+                let _ = view.close();
+                println!("[tracker] webview ditutup, dibebaskan");
+            }
+            *m.tracker_account.lock().unwrap() = None;
+        }
+        "trackerGrab" => {
+            // Baca daftar following/followers yang sedang tampil di
+            // halaman profil sendiri: scroll modal + kumpulkan handle,
+            // kirim lewat sinyal navigasi. Read-only, tanpa cookie.
+            let kind = data["kind"].as_str().unwrap_or("following").to_string();
+            if let Some(view) = &*m.tracker_view.lock().unwrap() {
+                let js = format!(r#"
+(function(){{
+ var seen={{}}, out=[];
+ function collect(){{
+   document.querySelectorAll('a[href^="/@"]').forEach(function(a){{
+     var m=a.getAttribute('href').match(/^\/@([A-Za-z0-9._]+)/);
+     if(m&&!seen[m[1].toLowerCase()]){{seen[m[1].toLowerCase()]=1;out.push(m[1].toLowerCase());}}
+   }});
+ }}
+ var n=0;
+ var iv=setInterval(function(){{
+   collect();
+   var sc=document.querySelector('[data-e2e="followers-list"],[data-e2e="following-list"]')
+     ||document.querySelector('div[class*="DivUserListContainer"],div[class*="user-list"]');
+   if(sc) sc.scrollTop=sc.scrollHeight;
+   else window.scrollTo(0,document.body.scrollHeight);
+   if(++n>=25){{clearInterval(iv);collect();
+     location.href='https://megafollow.invalid/list/{kind}/'+out.slice(0,500).join(',');}}
+ }},600);
+}})();
+"#);
+                let _ = view.eval(js);
+            }
+        }
+        "refreshCounts" => refresh_all_counts(handle.clone()),
         "match" => {
             let text = data["text"].as_str().unwrap_or("").to_lowercase();
             let set: HashSet<String> = text
@@ -1020,6 +1326,8 @@ pub fn run() {
                 webview_dir: webview_dir.clone(),
                 chat: Mutex::new(None),
                 chat_host: Mutex::new(String::new()),
+                tracker_view: Mutex::new(None),
+                tracker_account: Mutex::new(None),
             });
             let size = window.inner_size()?;
             let main_builder = tauri::webview::WebviewBuilder::new(
@@ -1120,6 +1428,7 @@ pub fn run() {
             }
             refresh(&handle);
             refresh_following(handle.clone(), false);
+            refresh_all_counts(handle.clone());
             // Refresh berkala ringan tiap 90 detik.
             let periodic = handle.clone();
             std::thread::spawn(move || loop {
