@@ -65,10 +65,16 @@ details{margin-top:12px}summary{cursor:pointer;font-weight:700}
   <button class="blue grow" id="btnCopy">Salin komen berikutnya</button></div>
  <p class="mut small" id="tpl"></p>
 
+ <div class="row" style="margin-top:14px"><b>Tracker belum followback</b><span class="mut small" id="snapInfo"></span></div>
+ <p class="mut small">Daftar yang kamu follow tapi belum followback, terlama dulu. <b>Buka</b> → profil tampil di tile, unfollow tap manual di situ. Daftar following/followers dari web tidak selalu terbaca, jadi impor manual di Statistik &amp; pengaturan.</p>
+ <div id="tracker"></div>
+
  <details><summary>Statistik &amp; pengaturan</summary>
   <div id="statBox" style="margin-top:8px"></div>
-  <p class="mut small">Cocokkan followback: tempel daftar follower akun ini.</p>
-  <textarea id="followers" placeholder="@teman1&#10;@teman2"></textarea>
+  <p class="mut small">Snapshot tracker: tempel daftar following &amp; followers akun ini (dari halaman profilmu), lalu Simpan snapshot.</p>
+  <textarea id="followingList" placeholder="Following: @teman1&#10;@teman2"></textarea>
+  <textarea id="followers" placeholder="Followers: @teman1&#10;@teman2" style="margin-top:6px"></textarea>
+  <div class="row" style="margin-top:8px"><button class="primary grow" id="btnSnapshot">Simpan snapshot</button></div>
   <div class="row" style="margin-top:8px"><button class="primary" id="btnMatch">Cocokkan</button>
   <span class="mut small">Batas harian <input id="limit" type="number" min="1" max="500" style="width:64px">
   Jeda dtk <input id="paceIn" type="number" min="0" max="600" style="width:64px"></span>
@@ -162,6 +168,9 @@ window.render=function(s){S=s;
    <span class="dot ${t.ready?'ok':''}" title="${t.ready?'profil siap':'memuat'}"></span></div>`).join('')
    ||'<p class="mut small">Belum ada target. Yang komen fb/999/done masuk sendiri.</p>';
  }
+ $('snapInfo').textContent=s.snapshotDate?('snapshot '+s.snapshotDate+' · following '+s.followingSnap+' · followers '+s.followersSnap):'belum ada snapshot — pakai data lokal';
+ $('tracker').innerHTML=(s.tracker||[]).map(t=>`<div class="qrow"><div class="grow"><b>@${esc(t.handle)}</b><div class="c">${t.since?'difollow '+esc(t.since):'tanggal tidak diketahui'}</div></div><button onclick="send({cmd:'openProfile',handle:'${esc(t.handle)}'})">Buka</button></div>`).join('')
+  ||'<p class="mut small">Tidak ada yang belum followback di data saat ini.</p>';
  $('tpl').textContent=s.template;
  $('limit').value=s.limit;$('paceIn').value=s.pace;
  $('statBox').innerHTML=`<b>${esc(s.accounts[s.active]||'')}</b>
@@ -184,6 +193,7 @@ $('btnStop').onclick=()=>send({cmd:'stop'});
 $('host').addEventListener('keydown',e=>{if(e.key==='Enter')$('btnStart').click()});
 $('acc').onchange=e=>send({cmd:'account',index:+e.target.value});
 $('btnCopy').onclick=async()=>{if(!S)return;try{await navigator.clipboard.writeText(S.template);toast('Komen tersalin: '+S.template)}catch(e){toast(S.template)}send({cmd:'nextTemplate'})};
+$('btnSnapshot').onclick=()=>{send({cmd:'snapshot',following:$('followingList').value,followers:$('followers').value});toast('Snapshot disimpan')};
 $('btnMatch').onclick=()=>send({cmd:'match',text:$('followers').value});
 $('limit').onchange=e=>send({cmd:'limit',value:+e.target.value});
 $('paceIn').onchange=e=>send({cmd:'pace',value:+e.target.value});

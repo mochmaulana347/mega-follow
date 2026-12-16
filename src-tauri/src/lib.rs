@@ -57,13 +57,21 @@ struct Data {
     /// Migrasi v2.1: sekali saja paksa mode 1 tile (permintaan user).
     #[serde(default)]
     v21_one_tile: bool,
+    /// Snapshot daftar following/followers akun sendiri (impor manual
+    /// dari halaman profil; daftar web TikTok tidak selalu terbaca).
+    #[serde(default)]
+    following_snapshot: Vec<String>,
+    #[serde(default)]
+    followers_snapshot: Vec<String>,
+    #[serde(default)]
+    snapshot_date: String,
     accounts: Vec<Account>,
 }
 
 impl Default for Data {
     fn default() -> Self {
         let mk = |name: &str| Account { name: name.into(), limit: 30, pace: 20, targets: Vec::new() };
-        Data { active: 0, tpl: 0, lanes: 1, v21_one_tile: true, accounts: vec![mk("Tyan @tyan0432"), mk("SemenitTau"), mk("lilache07")] }
+        Data { active: 0, tpl: 0, lanes: 1, v21_one_tile: true, following_snapshot: Vec::new(), followers_snapshot: Vec::new(), snapshot_date: String::new(), accounts: vec![mk("Tyan @tyan0432"), mk("SemenitTau"), mk("lilache07")] }
     }
 }
 
@@ -87,6 +95,9 @@ struct App {
     last_follow_status: String,
     /// (handle target, count sebelum follow) menunggu verifikasi.
     pending_check: Option<(String, u64)>,
+    /// Handle yang dibuka dari tracker buat unfollow manual:
+    /// sinyal "already" diabaikan supaya tidak langsung lanjut.
+    suppress_already: HashSet<String>,
 }
 
 impl App {
@@ -187,6 +198,10 @@ impl App {
             "queueList": acc.targets.iter().filter(|t| t.status == "antri").take(14).map(|t| serde_json::json!({
                 "handle": t.handle, "nickname": t.nickname, "avatar": t.avatar, "comment": t.comment,
                 "ready": self.ready.contains(&t.handle.to_lowercase()) })).collect::<Vec<_>>(),
+            "tracker": tracker_list(&self.data, acc),
+            "snapshotDate": self.data.snapshot_date,
+            "followingSnap": self.data.following_snapshot.len(),
+            "followersSnap": self.data.followers_snapshot.len(),
             "rows": acc.targets.iter().rev().take(200).map(|t| serde_json::json!({
                 "handle": t.handle, "status": t.status, "comment": t.comment })).collect::<Vec<_>>(),
         })
@@ -294,6 +309,44 @@ fn migrate_old_data(new_path: &PathBuf) {
 }
 
 
+
+/// Daftar belum-followback: (following snapshot ∪ target lokal yang
+/// sudah difollow) − followers snapshot, urut terlama dulu.
+/// Tanggal dari data lokal kalau ada.
+fn tracker_list(data: &Data, acc: &Account) -> Vec<serde_json::Value> {
+    let followers: HashSet<String> = data.followers_snapshot.iter()
+        .map(|h| h.to_lowercase()).collect();
+    let mut dates: std::collections::HashMap<String, String> = Default::default();
+    for t in &acc.targets {
+        if t.status == "follow" || t.status == "followback" {
+            dates.insert(t.handle.to_lowercase(), t.followed_on.clone());
+        }
+    }
+    let mut handles: Vec<String> = data.following_snapshot.clone();
+    for t in &acc.targets {
+        if t.status == "follow" && !handles.iter().any(|h| h.eq_ignore_ascii_case(&t.handle)) {
+            handles.push(t.handle.clone());
+        }
+    }
+    let mut list: Vec<(String, String)> = handles.into_iter()
+        .filter(|h| !followers.contains(&h.to_lowercase()))
+        .map(|h| {
+            let d = dates.get(&h.to_lowercase()).cloned().unwrap_or_default();
+            (h, d)
+        })
+        .collect();
+    list.sort_by(|a, b| {
+        match (a.1.is_empty(), b.1.is_empty()) {
+            (false, false) => a.1.cmp(&b.1),
+            (false, true) => std::cmp::Ordering::Less,
+            (true, false) => std::cmp::Ordering::Greater,
+            _ => a.0.to_lowercase().cmp(&b.0.to_lowercase()),
+        }
+    });
+    list.into_iter().take(200).map(|(h, d)| serde_json::json!({
+        "handle": h, "since": d })).collect()
+}
+
 /// Username akun sendiri dari nama akun pencatatan terpilih
 /// ("Tyan @tyan0432" -> tyan0432, "SemenitTau" -> semenitau).
 fn own_handle(account_name: &str) -> String {
@@ -351,10 +404,10 @@ fn refresh_following(handle: tauri::AppHandle, verify: bool) {
                         s.following_baseline = Some(now);
                     }
                     if let Some((target, before)) = s.pending_check.take() {
-                        s.last_follow_status = if now > before {
-                            format!("✓ follow @{target} berhasil — following {before} → {now}")
+                        s.last_follow_status = if now != before {
+                            format!("✓ @{target} terverifikasi — following {before} → {now}")
                         } else {
-                            format!("⚠ follow @{target} belum nambah (tetap {now}) — mungkin gagal diam-diam atau delay, cek lagi nanti")
+                            format!("⚠ @{target} following tetap {now} — mungkin gagal diam-diam atau delay, cek lagi nanti")
                         };
                     }
                     s.following = Some(now);
@@ -422,7 +475,7 @@ const FOLLOW_WATCH_JS: &str = r#"
    if(DONE.indexOf(t)>=0)return 'done';
    if(FOLLOW.indexOf(t)>=0)return 'follow';
    return null;}
- var sentFor=null, clickedFor=null, clickAt=0;
+ var sentFor=null, clickedFor=null, clickAt=0, clickedUnfollow=null;
  function signal(kind,h){
    if(!h||sentFor===h+kind)return; sentFor=h+kind;
    location.href='https://megafollow.invalid/'+kind+'/'+encodeURIComponent(h);
@@ -432,13 +485,15 @@ const FOLLOW_WATCH_JS: &str = r#"
    var st=state(); if(!st)return;
    if(st==='done'){
      if(clickedFor===h) signal('followed',h);
-     else signal('already',h);
+     else if(clickedUnfollow!==h) signal('already',h);
    }
+   if(st==='follow'&&clickedUnfollow===h) signal('unfollowed',h);
  }
  document.addEventListener('click',function(e){
    if(!e.isTrusted)return;
    var h=handle(); if(!h)return;
    var b=btn(); if(!b)return;
+   if(b.contains(e.target)&&state()==='done'){ clickedUnfollow=h; }
    if(b.contains(e.target)&&state()==='follow'){
      clickedFor=h; clickAt=Date.now();
      // Fallback kalau DOM TikTok berubah dan teks tidak terdeteksi:
@@ -456,7 +511,7 @@ const FOLLOW_WATCH_JS: &str = r#"
 fn parse_follow_signal(url: &str) -> Option<(&str, String)> {
     let rest = url.strip_prefix("https://megafollow.invalid/")?;
     let (kind, handle) = rest.split_once('/')?;
-    if kind != "followed" && kind != "already" { return None; }
+    if kind != "followed" && kind != "already" && kind != "unfollowed" { return None; }
     let handle: String = handle.chars()
         .take_while(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '_')
         .collect();
@@ -790,6 +845,63 @@ async fn ipc(handle: tauri::AppHandle, msg: String) {
             drop(s);
             persist(&handle);
         }
+        "snapshot" => {
+            let parse_list = |key: &str| -> Vec<String> {
+                data[key].as_str().unwrap_or("").to_lowercase()
+                    .split(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '_'))
+                    .filter(|x| x.len() >= 2)
+                    .map(|x| x.trim_start_matches('@').to_string())
+                    .collect::<HashSet<_>>().into_iter().collect()
+            };
+            {
+                let mut s = m.app.lock().unwrap();
+                let following = parse_list("following");
+                let followers = parse_list("followers");
+                if !following.is_empty() { s.data.following_snapshot = following; }
+                if !followers.is_empty() { s.data.followers_snapshot = followers; }
+                s.data.snapshot_date = today_string();
+                // Tandai followback lokal dari snapshot followers.
+                let set: HashSet<String> = s.data.followers_snapshot.iter().cloned().collect();
+                for t in s.acc().targets.iter_mut() {
+                    if t.status == "follow" && set.contains(&t.handle.to_lowercase()) {
+                        t.status = "followback".into();
+                    }
+                }
+            }
+            persist(&handle);
+        }
+        "openProfile" => {
+            // Buka profil dari tracker di tile buat unfollow manual.
+            if let Some(h) = data["handle"].as_str() {
+                let h = parse_host(h);
+                if !h.is_empty() {
+                    let mut s = m.app.lock().unwrap();
+                    s.suppress_already.insert(h.to_lowercase());
+                    let acc = s.acc();
+                    if let Some(t) = acc.targets.iter_mut()
+                        .find(|t| t.handle.eq_ignore_ascii_case(&h)) {
+                        t.status = "antri".into();
+                    } else {
+                        acc.targets.insert(0, Target {
+                            handle: h.clone(), nickname: String::new(),
+                            avatar: String::new(), comment: "tracker".into(),
+                            status: "antri".into(), followed_on: String::new(),
+                        });
+                    }
+                    // Pindahkan ke depan antrean.
+                    let acc = s.acc();
+                    if let Some(pos) = acc.targets.iter()
+                        .position(|t| t.handle.eq_ignore_ascii_case(&h)) {
+                        let t = acc.targets.remove(pos);
+                        let front = acc.targets.iter().position(|t| t.status == "antri")
+                            .unwrap_or(acc.targets.len());
+                        acc.targets.insert(front, t);
+                    }
+                    drop(s);
+                    persist(&handle);
+                }
+            }
+        }
         "match" => {
             let text = data["text"].as_str().unwrap_or("").to_lowercase();
             let set: HashSet<String> = text
@@ -899,7 +1011,7 @@ pub fn run() {
                 app: Mutex::new(App {
                     data, status: "idle".into(), host: String::new(),
                     comments: 0, error: String::new(), generation: 0,
-                    ready: HashSet::new(), last_action: Vec::new(), following: None, following_baseline: None, following_handle: String::new(), last_follow_status: String::new(), pending_check: None,
+                    ready: HashSet::new(), last_action: Vec::new(), following: None, following_baseline: None, following_handle: String::new(), last_follow_status: String::new(), pending_check: None, suppress_already: HashSet::new(),
                 }),
                 pool: Mutex::new(Pool { slots: Vec::new(), lanes, rects: Vec::new() }),
                 data_file,
@@ -932,10 +1044,27 @@ pub fn run() {
                         let nav_handle = handle.clone();
                         move |url| {
                             if let Some((kind, h)) = parse_follow_signal(&url.to_string()) {
-                                println!("[follow] sinyal {kind} @{h} -> tile lanjut otomatis");
                                 let m = nav_handle.state::<Managed>();
+                                if kind == "already"
+                                    && m.app.lock().unwrap().suppress_already.contains(&h.to_lowercase()) {
+                                    return false; // dibuka dari tracker, biarkan user unfollow manual
+                                }
+                                println!("[follow] sinyal {kind} @{h} -> tile lanjut otomatis");
                                 if kind == "followed" { note_pending_check(&nav_handle, &h); }
-                                if m.app.lock().unwrap().mark(&h, true) {
+                                if kind == "unfollowed" {
+                                    note_pending_check(&nav_handle, &h);
+                                    let mut s = m.app.lock().unwrap();
+                                    s.suppress_already.remove(&h.to_lowercase());
+                                    if let Some(t) = s.acc().targets.iter_mut()
+                                        .find(|t| t.handle.eq_ignore_ascii_case(&h)) {
+                                        t.status = "skip".into();
+                                        t.followed_on.clear();
+                                    }
+                                    s.data.following_snapshot.retain(|x| !x.eq_ignore_ascii_case(&h));
+                                    drop(s);
+                                    persist(&nav_handle);
+                                    refresh_following(nav_handle.clone(), true);
+                                } else if m.app.lock().unwrap().mark(&h, true) {
                                     persist(&nav_handle);
                                 }
                                 if kind == "followed" { refresh_following(nav_handle.clone(), true); }
@@ -1102,7 +1231,7 @@ mod tests {
         let mut app = App {
             data: Data::default(), status: "live".into(), host: "mock".into(),
             comments: 0, error: String::new(), generation: 1,
-            ready: HashSet::new(), last_action: Vec::new(), following: None, following_baseline: None, following_handle: String::new(), last_follow_status: String::new(), pending_check: None,
+            ready: HashSet::new(), last_action: Vec::new(), following: None, following_baseline: None, following_handle: String::new(), last_follow_status: String::new(), pending_check: None, suppress_already: HashSet::new(),
         };
         app.data.lanes = 4; // batch diuji di mode 4 tile
         for h in ["a", "b", "c", "d", "e", "f"] {
@@ -1140,6 +1269,24 @@ mod tests {
         assert_eq!(parse_following_count("tidak ada"), None);
         assert_eq!(own_handle("Tyan @tyan0432"), "tyan0432");
         assert_eq!(own_handle("SemenitTau"), "SemenitTau");
+    }
+
+    #[test]
+    fn tracker_belum_followback() {
+        let mut app = App {
+            data: Data::default(), status: "live".into(), host: "mock".into(),
+            comments: 0, error: String::new(), generation: 1,
+            ready: HashSet::new(), last_action: Vec::new(), following: None, following_baseline: None, following_handle: String::new(), last_follow_status: String::new(), pending_check: None, suppress_already: HashSet::new(),
+        };
+        app.data.following_snapshot = vec!["andi".into(), "budi".into(), "citra".into()];
+        app.data.followers_snapshot = vec!["budi".into()];
+        assert!(app.add_comment("andi", "Andi", "", "fb"));
+        app.acc().targets[0].status = "follow".into();
+        app.acc().targets[0].followed_on = "2026-12-10".into();
+        let list = tracker_list(&app.data, &app.data.accounts[0]);
+        let handles: Vec<&str> = list.iter().map(|v| v["handle"].as_str().unwrap()).collect();
+        assert_eq!(handles, vec!["andi", "citra"], "budi followback, andi terlama dulu");
+        assert_eq!(list[0]["since"], "2026-12-10");
     }
 
     #[test]
