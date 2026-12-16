@@ -426,6 +426,12 @@ struct Managed {
     pool: Mutex<Pool>,
     data_file: PathBuf,
     mock: bool,
+    /// Panel chat live: webview hanya ada saat panel dibuka (lazy),
+    /// ditutup = dihancurkan. Default tertutup biar ringan di T480.
+    window: tauri::window::Window,
+    webview_dir: PathBuf,
+    chat: Mutex<Option<tauri::Webview>>,
+    chat_host: Mutex<String>,
 }
 
 fn render(handle: &tauri::AppHandle) {
@@ -689,6 +695,66 @@ async fn ipc(handle: tauri::AppHandle, msg: String) {
             }
             persist(&handle);
         }
+        "chatOpen" => {
+            let host = parse_host(data["host"].as_str().unwrap_or(""));
+            if !host.is_empty() {
+                let rect = data["rect"].as_array().and_then(|a| {
+                    Some((a.first()?.as_f64()?, a.get(1)?.as_f64()?,
+                          a.get(2)?.as_f64()?, a.get(3)?.as_f64()?))
+                }).unwrap_or((0.0, 0.0, 400.0, 300.0));
+                let mut chat = m.chat.lock().unwrap();
+                let mut chat_host = m.chat_host.lock().unwrap();
+                match &*chat {
+                    Some(view) => {
+                        if *chat_host != host {
+                            if let Ok(url) = format!("https://www.tiktok.com/@{host}/live").parse() {
+                                let _ = view.navigate(url);
+                            }
+                            *chat_host = host;
+                        }
+                        let _ = view.set_position(tauri::LogicalPosition::new(rect.0, rect.1));
+                        let _ = view.set_size(tauri::LogicalSize::new(rect.2, rect.3));
+                        let _ = view.show();
+                    }
+                    None => {
+                        println!("[chat] panel dibuka, memuat live @{host} (lazy)");
+                        let builder = tauri::webview::WebviewBuilder::new(
+                            "livechat",
+                            tauri::WebviewUrl::External(
+                                format!("https://www.tiktok.com/@{host}/live").parse().unwrap()))
+                            .data_directory(m.webview_dir.clone());
+                        match m.window.add_child(builder,
+                            tauri::LogicalPosition::new(rect.0, rect.1),
+                            tauri::LogicalSize::new(rect.2, rect.3)) {
+                            Ok(view) => { *chat = Some(view); *chat_host = host; }
+                            Err(e) => eprintln!("[error] panel chat: {e}"),
+                        }
+                    }
+                }
+            }
+        }
+        "chatRect" => {
+            if let (Some(view), Some(a)) = (&*m.chat.lock().unwrap(), data["rect"].as_array()) {
+                if a.len() == 4 {
+                    let (x, y, w, h) = (a[0].as_f64().unwrap_or(0.0), a[1].as_f64().unwrap_or(0.0),
+                                        a[2].as_f64().unwrap_or(0.0), a[3].as_f64().unwrap_or(0.0));
+                    if w > 50.0 && h > 50.0 {
+                        let _ = view.set_position(tauri::LogicalPosition::new(x, y));
+                        let _ = view.set_size(tauri::LogicalSize::new(w, h));
+                        let _ = view.show();
+                    }
+                }
+            }
+        }
+        "chatClose" => {
+            // Hancurkan webview-nya, bukan cuma disembunyikan,
+            // supaya tidak makan RAM/CPU di background.
+            if let Some(view) = m.chat.lock().unwrap().take() {
+                let _ = view.close();
+                println!("[chat] panel ditutup, webview dibebaskan");
+            }
+            m.chat_host.lock().unwrap().clear();
+        }
         _ => {}
     }
     refresh(&handle);
@@ -709,6 +775,14 @@ pub fn run() {
             migrate_old_data(&data_file);
             let data = load_data(&data_file);
             let lanes = data.lanes.clamp(1, 6);
+            let webview_dir = data_dir.join("webview");
+            std::fs::create_dir_all(&webview_dir)?;
+
+            let window = tauri::window::WindowBuilder::new(app, "main")
+                .title("Mega Follow")
+                .inner_size(1340.0, 900.0)
+                .min_inner_size(1020.0, 640.0)
+                .build()?;
             app.manage(Managed {
                 app: Mutex::new(App {
                     data, status: "idle".into(), host: String::new(),
@@ -718,15 +792,11 @@ pub fn run() {
                 pool: Mutex::new(Pool { slots: Vec::new(), lanes, rects: Vec::new() }),
                 data_file,
                 mock,
+                window: window.clone(),
+                webview_dir: webview_dir.clone(),
+                chat: Mutex::new(None),
+                chat_host: Mutex::new(String::new()),
             });
-            let webview_dir = data_dir.join("webview");
-            std::fs::create_dir_all(&webview_dir)?;
-
-            let window = tauri::window::WindowBuilder::new(app, "main")
-                .title("Mega Follow")
-                .inner_size(1340.0, 900.0)
-                .min_inner_size(1020.0, 640.0)
-                .build()?;
             let size = window.inner_size()?;
             let main_builder = tauri::webview::WebviewBuilder::new(
                 "main", tauri::WebviewUrl::App("index.html".into()))
