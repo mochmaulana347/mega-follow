@@ -39,7 +39,9 @@ details{margin-top:12px}summary{cursor:pointer;font-weight:700}
  <div class="row" style="margin-top:8px">
   <span class="pill" id="counter">0/30 hari ini</span>
   <span class="pill" id="pace">jeda siap</span>
-  <span class="pill" id="queuePill">antrean 0</span></div>
+  <span class="pill" id="queuePill">antrean 0</span>
+  <span class="pill blue" id="followingPill">following …</span></div>
+ <p class="small" id="lastFollow"></p>
  <div class="row" style="margin-top:10px">
   <input id="host" class="grow" placeholder="Link live / username host, contoh @namahost">
  </div>
@@ -114,6 +116,10 @@ window.render=function(s){S=s;
  $('counter').textContent=s.today+'/'+s.limit+' hari ini';
  $('counter').className='pill '+(s.today>=s.limit?'bad':s.today>=s.limit*.8?'warn':'ok');
  $('queuePill').textContent='antrean '+s.queue;
+ $('followingPill').textContent=s.following==null
+  ?'following @'+(s.followingHandle||'?')+': tidak terbaca'
+  :'following @'+s.followingHandle+': '+s.following+(s.followingDelta!=null?' ('+(s.followingDelta>=0?'+':'')+s.followingDelta+' sesi ini)':'');
+ $('lastFollow').textContent=s.lastFollowStatus||'';
  $('lanes').value=String(s.lanes);
  $('btnUndo').disabled=!s.canUndo;
  $('btnBatch').disabled=!s.queue;

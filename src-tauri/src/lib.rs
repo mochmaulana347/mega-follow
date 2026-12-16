@@ -78,6 +78,15 @@ struct App {
     ready: HashSet<String>,
     /// Handle aksi terakhir (satu tile / satu batch) buat Urungkan.
     last_action: Vec<String>,
+    /// Bukti follow berhasil: following count akun sendiri (publik,
+    /// read-only). Tombol Following saja bukan bukti — follow bisa
+    /// gagal diam-diam, delta count yang membuktikan.
+    following: Option<u64>,
+    following_baseline: Option<u64>,
+    following_handle: String,
+    last_follow_status: String,
+    /// (handle target, count sebelum follow) menunggu verifikasi.
+    pending_check: Option<(String, u64)>,
 }
 
 impl App {
@@ -168,6 +177,13 @@ impl App {
                 "ready": self.ready.contains(&t.handle.to_lowercase()) })),
             "lanes": self.data.lanes.clamp(1, 6),
             "canUndo": !self.last_action.is_empty(),
+            "following": self.following,
+            "followingDelta": match (self.following, self.following_baseline) {
+                (Some(now), Some(base)) => Some(now as i64 - base as i64),
+                _ => None,
+            },
+            "followingHandle": self.following_handle,
+            "lastFollowStatus": self.last_follow_status,
             "queueList": acc.targets.iter().filter(|t| t.status == "antri").take(14).map(|t| serde_json::json!({
                 "handle": t.handle, "nickname": t.nickname, "avatar": t.avatar, "comment": t.comment,
                 "ready": self.ready.contains(&t.handle.to_lowercase()) })).collect::<Vec<_>>(),
@@ -274,6 +290,95 @@ fn migrate_old_data(new_path: &PathBuf) {
                 return;
             }
         }
+    }
+}
+
+
+/// Username akun sendiri dari nama akun pencatatan terpilih
+/// ("Tyan @tyan0432" -> tyan0432, "SemenitTau" -> semenitau).
+fn own_handle(account_name: &str) -> String {
+    if let Some(pos) = account_name.find('@') {
+        return parse_host(&account_name[pos..]);
+    }
+    parse_host(account_name)
+}
+
+/// Ambil followingCount dari HTML profil publik TikTok.
+fn parse_following_count(html: &str) -> Option<u64> {
+    let mut rest = html;
+    while let Some(pos) = rest.find("\"followingCount\":") {
+        let after = &rest[pos + 17..];
+        let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if !digits.is_empty() {
+            return digits.parse().ok();
+        }
+        rest = after;
+    }
+    None
+}
+
+/// Baca following count akun sendiri (publik, read-only, tanpa
+/// cookie/token) di thread latar, lalu update status + render.
+fn refresh_following(handle: tauri::AppHandle, verify: bool) {
+    std::thread::spawn(move || {
+        if verify {
+            std::thread::sleep(std::time::Duration::from_secs(4));
+        }
+        let own = {
+            let m = handle.state::<Managed>();
+            let s = m.app.lock().unwrap();
+            own_handle(&s.data.accounts[s.data.active.min(s.data.accounts.len() - 1)].name)
+        };
+        if own.is_empty() { return; }
+        let count = ureq::get(&format!("https://www.tiktok.com/@{own}"))
+            .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130 Safari/537.36")
+            .timeout(std::time::Duration::from_secs(12))
+            .call()
+            .ok()
+            .and_then(|r| r.into_string().ok())
+            .and_then(|html| parse_following_count(&html));
+        {
+            let m = handle.state::<Managed>();
+            let mut s = m.app.lock().unwrap();
+            if s.following_handle != own {
+                s.following_handle = own.clone();
+                s.following_baseline = None;
+                s.pending_check = None;
+            }
+            match count {
+                Some(now) => {
+                    if s.following_baseline.is_none() {
+                        s.following_baseline = Some(now);
+                    }
+                    if let Some((target, before)) = s.pending_check.take() {
+                        s.last_follow_status = if now > before {
+                            format!("✓ follow @{target} berhasil — following {before} → {now}")
+                        } else {
+                            format!("⚠ follow @{target} belum nambah (tetap {now}) — mungkin gagal diam-diam atau delay, cek lagi nanti")
+                        };
+                    }
+                    s.following = Some(now);
+                    println!("[following] @{own} following={now}");
+                }
+                None => {
+                    s.following = None;
+                    println!("[following] @{own} tidak terbaca");
+                }
+            }
+        }
+        render(&handle);
+    });
+}
+
+/// Catat count sebelum follow buat diverifikasi setelahnya.
+fn note_pending_check(handle: &tauri::AppHandle, target: &str) {
+    let m = handle.state::<Managed>();
+    let mut s = m.app.lock().unwrap();
+    if let Some(now) = s.following {
+        s.pending_check = Some((target.to_string(), now));
+        s.last_follow_status = format!("memverifikasi follow @{target}…");
+    } else {
+        s.last_follow_status = format!("follow @{target} ditandai — following count tidak terbaca, belum terverifikasi");
     }
 }
 
@@ -616,7 +721,9 @@ async fn ipc(handle: tauri::AppHandle, msg: String) {
             let target = data["handle"].as_str().map(|h| h.to_string())
                 .or_else(|| m.app.lock().unwrap().queue_handles().into_iter().next());
             if let Some(target) = target {
+                if cmd == "done" { note_pending_check(&handle, &target); }
                 if m.app.lock().unwrap().mark(&target, cmd == "done") { persist(&handle); }
+                if cmd == "done" { refresh_following(handle.clone(), true); }
             }
         }
         "batchDone" | "batchSkip" => {
@@ -648,8 +755,13 @@ async fn ipc(handle: tauri::AppHandle, msg: String) {
             if let Some(i) = data["index"].as_u64() {
                 if (i as usize) < s.data.accounts.len() {
                     s.data.active = i as usize;
+                    s.following = None;
+                    s.following_baseline = None;
+                    s.following_handle.clear();
+                    s.last_follow_status.clear();
                     drop(s);
                     persist(&handle);
+                    refresh_following(handle.clone(), false);
                 }
             }
         }
@@ -787,7 +899,7 @@ pub fn run() {
                 app: Mutex::new(App {
                     data, status: "idle".into(), host: String::new(),
                     comments: 0, error: String::new(), generation: 0,
-                    ready: HashSet::new(), last_action: Vec::new(),
+                    ready: HashSet::new(), last_action: Vec::new(), following: None, following_baseline: None, following_handle: String::new(), last_follow_status: String::new(), pending_check: None,
                 }),
                 pool: Mutex::new(Pool { slots: Vec::new(), lanes, rects: Vec::new() }),
                 data_file,
@@ -822,9 +934,11 @@ pub fn run() {
                             if let Some((kind, h)) = parse_follow_signal(&url.to_string()) {
                                 println!("[follow] sinyal {kind} @{h} -> tile lanjut otomatis");
                                 let m = nav_handle.state::<Managed>();
+                                if kind == "followed" { note_pending_check(&nav_handle, &h); }
                                 if m.app.lock().unwrap().mark(&h, true) {
                                     persist(&nav_handle);
                                 }
+                                if kind == "followed" { refresh_following(nav_handle.clone(), true); }
                                 refresh(&nav_handle);
                                 return false; // cegat navigasi penanda
                             }
@@ -876,6 +990,13 @@ pub fn run() {
                 }
             }
             refresh(&handle);
+            refresh_following(handle.clone(), false);
+            // Refresh berkala ringan tiap 90 detik.
+            let periodic = handle.clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(90));
+                refresh_following(periodic.clone(), false);
+            });
 
             let close_handle = handle.clone();
             window.on_window_event(move |event| {
@@ -981,7 +1102,7 @@ mod tests {
         let mut app = App {
             data: Data::default(), status: "live".into(), host: "mock".into(),
             comments: 0, error: String::new(), generation: 1,
-            ready: HashSet::new(), last_action: Vec::new(),
+            ready: HashSet::new(), last_action: Vec::new(), following: None, following_baseline: None, following_handle: String::new(), last_follow_status: String::new(), pending_check: None,
         };
         app.data.lanes = 4; // batch diuji di mode 4 tile
         for h in ["a", "b", "c", "d", "e", "f"] {
@@ -1010,6 +1131,15 @@ mod tests {
         assert_eq!(parse_follow_signal("https://www.tiktok.com/@andi"), None);
         assert_eq!(parse_follow_signal("https://megafollow.invalid/followed/"), None);
         assert_eq!(parse_follow_signal("https://megafollow.invalid/klik/andi"), None);
+    }
+
+    #[test]
+    fn following_count_dan_own_handle() {
+        assert_eq!(parse_following_count(r#"{"stats":{"followingCount":135,"followerCount":61}}"#), Some(135));
+        assert_eq!(parse_following_count(r#"{"followingCount":"","x":1}"#), None);
+        assert_eq!(parse_following_count("tidak ada"), None);
+        assert_eq!(own_handle("Tyan @tyan0432"), "tyan0432");
+        assert_eq!(own_handle("SemenitTau"), "SemenitTau");
     }
 
     #[test]
