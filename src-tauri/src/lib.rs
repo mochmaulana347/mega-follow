@@ -484,7 +484,8 @@ fn refresh_all_counts(handle: tauri::AppHandle) {
     std::thread::spawn(move || {
         let usernames: Vec<String> = {
             let m = handle.state::<Managed>();
-            m.app.lock().unwrap().data.accounts.iter().map(|a| a.username.clone()).collect()
+            let s = m.app.lock().unwrap();
+            s.data.accounts.iter().map(|a| a.username.clone()).collect()
         };
         for username in usernames {
             if username.is_empty() { continue; }
