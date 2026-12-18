@@ -1,311 +1,187 @@
-<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Mega Follow</title>
+<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Mega Unfollow</title>
 <style>
 :root{--bg:#0c0e12;--card:#151922;--line:#252c3a;--txt:#eef1f6;--mut:#98a2b3;--acc:#25d0a5;--warn:#ffb020;--bad:#ff5c6c;--blue:#4da3ff}
-*{box-sizing:border-box}html,body{height:100%}body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.4 system-ui,Segoe UI,sans-serif;display:flex;overflow:hidden}
-#side{width:352px;min-width:352px;height:100%;overflow-y:auto;padding:12px;border-right:1px solid var(--line)}
-#stage{flex:1;height:100%;padding:10px;display:flex;flex-direction:column;gap:10px}
-#grid{flex:1;min-height:0}
-#chatPanel{display:none;flex-direction:column;flex:1;min-height:0;background:var(--card);border:2px solid var(--line);border-radius:14px;overflow:hidden}
-#chatPanel.open{display:flex}
-#dash{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px;overflow-y:auto;flex:1;min-height:0;align-content:start}
-.dcard{background:var(--card);border:2px solid var(--line);border-radius:14px;padding:12px}
-.dcard.active{border-color:var(--acc)}
-.dcard h3{margin:0 0 6px;font-size:17px}
-.dstats{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
-.dlist{max-height:220px;overflow-y:auto;margin-top:8px}
-#trackerPanel{display:none;flex-direction:column;flex:1;min-height:0;background:var(--card);border:2px solid var(--acc);border-radius:14px;overflow:hidden}
-#trackerPanel.open{display:flex}
-#gridWrap{display:none;height:55%}
-#pageTracker.tracker-open #dash{display:none}
-#pageFollow.chat-open #gridWrap{display:none}
-.tbody{min-height:0}
-#gridWrap.open{display:block}
-#tabs{display:flex;gap:8px}
-#tabs button{padding:10px 18px;font-size:15px}
-#tabs button.on{background:var(--acc);color:#04231b;border:0}
-.tabpage{display:none;flex:1;min-height:0;flex-direction:column;gap:10px}
-.tabpage.open{display:flex}
-#grid{display:grid;gap:10px}
-.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.grow{flex:1}.mut{color:var(--mut)}.small{font-size:12.5px}
-button,input,select,textarea{background:#0f131b;color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:9px 11px;font:inherit}
+*{box-sizing:border-box}html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.45 "Segoe UI",system-ui,sans-serif;display:flex;overflow:hidden}
+#side{width:340px;min-width:340px;height:100%;overflow-y:auto;padding:16px;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:12px}
+#stage{flex:1;height:100%;padding:12px;display:flex;flex-direction:column;gap:10px;min-width:0}
+h1{font-size:24px;margin:0;letter-spacing:-.02em}
+.sub{color:var(--mut);font-size:13px;margin:2px 0 0}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.grow{flex:1}.mut{color:var(--mut)}.small{font-size:13px}
+button,input{background:#0f131b;color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:10px 14px;font:inherit}
 button{cursor:pointer;font-weight:700}button:disabled{opacity:.45;cursor:default}
-.primary{background:var(--acc);color:#04231b;border:0}.blue{background:var(--blue);color:#04172e;border:0}
-.pill{display:inline-block;padding:2px 10px;border-radius:99px;border:1px solid var(--line);font-size:12.5px;color:var(--mut)}
-.pill.ok{color:var(--acc);border-color:var(--acc)}.pill.bad{color:var(--bad);border-color:var(--bad)}.pill.warn{color:var(--warn);border-color:var(--warn)}.pill.blue{color:var(--blue);border-color:var(--blue)}
-#btnBatch{width:100%;padding:16px;font-size:17px;margin-top:10px}
-.tile{display:flex;flex-direction:column;background:var(--card);border:2px solid var(--line);border-radius:14px;overflow:hidden;min-height:0}
-.tile.ready{border-color:var(--acc)}.tile.loading{border-color:var(--warn)}
-.thead{display:flex;gap:7px;align-items:center;padding:5px 8px;height:40px;background:#10141d}
-.thead img{width:26px;height:26px;border-radius:50%;object-fit:cover;background:#0f131b}
-.badge{background:var(--blue);color:#04172e;font-weight:800;border-radius:8px;padding:2px 9px;font-size:15px}
-.thead .handle{font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.thead button{padding:5px 10px;border-radius:8px}
-.tbody{flex:1;background:#0f131b;display:flex;align-items:center;justify-content:center;color:var(--mut);text-align:center;padding:16px}
-.qrow{display:flex;gap:8px;align-items:center;padding:6px 8px;border:1px solid var(--line);border-radius:10px;margin-top:6px;background:var(--card)}
-.qrow img{width:32px;height:32px;border-radius:50%;object-fit:cover;background:#0f131b}
-.pos{font-weight:800;border-radius:7px;padding:1px 7px;background:#232b3a;color:var(--mut);min-width:28px;text-align:center}
-.pos.lane{background:var(--acc);color:#04231b}.pos.pre{background:var(--blue);color:#04172e}
-.qrow .c{color:var(--mut);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:190px}
-.dot{width:9px;height:9px;border-radius:50%;background:var(--warn);flex:none}.dot.ok{background:var(--acc)}
-textarea{width:100%;min-height:80px}table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:5px;border-bottom:1px solid var(--line);text-align:left}
-#toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#1d2534;border:1px solid var(--line);padding:9px 16px;border-radius:99px;display:none;z-index:9}
-details{margin-top:12px}summary{cursor:pointer;font-weight:700}
+button:hover:not(:disabled){border-color:var(--acc)}
+.primary{background:var(--acc);color:#04231b;border:0}
+.blue{background:var(--blue);color:#04172e;border:0}
+.danger{color:var(--bad)}
+#btnGrab{width:100%;padding:18px;font-size:18px}
+.accbtn{width:100%;text-align:left;padding:12px 14px;background:var(--card)}
+.accbtn.on{border-color:var(--acc);border-width:2px}
+.accbtn .u{font-size:17px;font-weight:800}
+.accbtn .meta{color:var(--mut);font-size:12.5px;margin-top:2px}
+.pill{display:inline-block;padding:3px 11px;border-radius:99px;border:1px solid var(--line);font-size:13px;color:var(--mut)}
+.pill.ok{color:var(--acc);border-color:var(--acc)}.pill.bad{color:var(--bad);border-color:var(--bad)}
+.pill.warn{color:var(--warn);border-color:var(--warn)}.pill.blue{color:var(--blue);border-color:var(--blue);background:transparent}
+#msg{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;font-size:14px;display:none}
+#msg.show{display:block}
+#paceBox{display:none;background:#2a2107;border:2px solid var(--warn);border-radius:12px;padding:14px;text-align:center}
+#paceBox.show{display:block}
+#paceNum{font-size:40px;font-weight:800;color:var(--warn);line-height:1}
+#bar{display:flex;gap:8px;align-items:center;background:var(--card);border:2px solid var(--line);border-radius:14px;padding:10px 12px;min-height:64px}
+#bar.on{border-color:var(--acc)}
+#barTitle{font-size:17px;font-weight:800}
+#bar button{padding:12px 18px;font-size:15px}
+#panelBody{flex:1;min-height:0;background:#0f131b;border:2px solid var(--line);border-radius:14px;display:flex;align-items:center;justify-content:center;color:var(--mut);text-align:center;padding:24px;overflow:hidden}
+.steps{max-width:560px;text-align:left;color:var(--txt)}
+.steps li{margin:10px 0;font-size:16px}
+.qrow{display:flex;gap:8px;align-items:center;padding:7px 10px;border:1px solid var(--line);border-radius:10px;margin-top:6px;background:var(--card)}
+.pos{font-weight:800;border-radius:7px;padding:1px 8px;background:#232b3a;color:var(--mut);min-width:30px;text-align:center}
+.pos.first{background:var(--acc);color:#04231b}
+label.small{display:flex;gap:6px;align-items:center}
+input[type=number]{width:70px;padding:7px 9px}
 </style></head><body>
 <div id="side">
- <div class="row"><b style="font-size:20px">Mega Follow</b>
-  <select id="acc" class="grow"></select></div>
- <div class="row" style="margin-top:8px">
-  <span class="pill" id="counter">0/30 hari ini</span>
-  <span class="pill" id="pace">jeda siap</span>
-  <span class="pill" id="queuePill">antrean 0</span>
-  <span class="pill blue" id="followingPill">following …</span></div>
- <p class="small" id="lastFollow"></p>
- <div class="row" style="margin-top:10px">
-  <input id="host" class="grow" placeholder="Link live / username host, contoh @namahost">
+ <div><h1>Mega Unfollow</h1>
+ <p class="sub">Unfollow yang tidak follback, satu-satu. Kamu yang tap, aplikasi yang antrekan dan lanjutkan.</p></div>
+
+ <div>
+  <div class="row"><b>Akun kamu</b><span class="grow"></span>
+  <button id="btnDel" class="danger small" title="Hapus akun terpilih dari aplikasi">Hapus akun</button></div>
+  <div id="accounts" style="display:flex;flex-direction:column;gap:8px;margin-top:8px"></div>
+  <div class="row" style="margin-top:8px">
+   <input id="newAcc" class="grow" placeholder="Tambah username, contoh @semenitau">
+   <button id="btnAdd">+ Tambah</button>
+  </div>
  </div>
- <div class="row" style="margin-top:8px">
-  <button class="primary grow" id="btnStart">Mulai baca live</button>
-  <button id="btnStop">Berhenti</button></div>
- <p class="small" id="status"></p>
 
- <button class="primary" id="btnBatch">✓ Batch beres — berikutnya (Space)</button>
- <div class="row" style="margin-top:8px">
-  <button id="btnUndo" class="grow">↩ Urungkan</button>
-  <button id="btnReload" class="grow">↻ Muat ulang tile</button>
-  <label class="small mut">Tile <select id="lanes"><option value="1">1 tile (auto-next)</option><option value="2">2 ringan</option><option value="4">4 batch</option></select></label>
+ <button class="primary" id="btnGrab">Ambil daftar</button>
+ <button id="btnLogin">Login / lihat profil akun ini</button>
+
+ <div class="row">
+  <span class="pill blue" id="queuePill">antrean 0</span>
+  <span class="pill ok" id="todayPill">hari ini 0/10</span>
+  <span class="pill" id="sessionPill">sesi ini 0</span>
  </div>
- <p class="mut small">Tap <b>Follow asli</b> di tile — begitu tombol berubah Following, tile <b>otomatis ganti ke akun berikutnya</b>, tidak usah pencet Selesai. Akun yang sudah difollow otomatis dilewati. <b>Skip</b> / Shift+1 buat lewati manual, ✓ / Space tetap ada buat cadangan. Login TikTok sekali di tile 1, lalu <b>Muat ulang tile</b>. App tidak pernah mengklik Follow sendiri.</p>
+ <div id="paceBox"><div id="paceNum">15</div><div class="small">detik jeda antar unfollow, biar ritmenya wajar dan tidak kena CAPTCHA. Berikutnya muncul sendiri.</div></div>
+ <div id="msg"></div>
 
- <div class="row"><b>Antrean</b><span class="mut small">hijau = di tile · biru = preload · titik = profil siap</span></div>
- <div id="queue"></div>
+ <div>
+  <b>Berikutnya di antrean</b>
+  <div class="mut small">Dari yang paling lama tidak follback. Yang baru kamu follow hari ini belum masuk (tenggang sehari).</div>
+  <div id="queueList"></div>
+ </div>
 
- <div class="row" style="margin-top:12px">
-  <button class="blue grow" id="btnCopy">Salin komen berikutnya</button></div>
- <p class="mut small" id="tpl"></p>
-
- <div class="row" style="margin-top:14px"><b>Tracker belum followback</b><span class="mut small" id="snapInfo"></span></div>
- <p class="mut small">Daftar yang kamu follow tapi belum followback, terlama dulu. <b>Buka</b> → profil tampil di tile, unfollow tap manual di situ. Daftar following/followers dari web tidak selalu terbaca, jadi impor manual di Statistik &amp; pengaturan.</p>
- <div id="tracker"></div>
-
- <details><summary>Statistik &amp; pengaturan</summary>
-  <div id="statBox" style="margin-top:8px"></div>
-  <p class="mut small">Snapshot tracker: tempel daftar following &amp; followers akun ini (dari halaman profilmu), lalu Simpan snapshot.</p>
-  <textarea id="followingList" placeholder="Following: @teman1&#10;@teman2"></textarea>
-  <textarea id="followers" placeholder="Followers: @teman1&#10;@teman2" style="margin-top:6px"></textarea>
-  <div class="row" style="margin-top:8px"><button class="primary grow" id="btnSnapshot">Simpan snapshot</button></div>
-  <div class="row" style="margin-top:8px"><button class="primary" id="btnMatch">Cocokkan</button>
-  <span class="mut small">Batas harian <input id="limit" type="number" min="1" max="500" style="width:64px">
-  Jeda dtk <input id="paceIn" type="number" min="0" max="600" style="width:64px"></span>
-  <button id="btnAddAcc">+ Akun</button></div>
-  <div style="overflow:auto;max-height:260px;margin-top:8px"><table><thead><tr><th>Username</th><th>Status</th><th>Komen</th></tr></thead><tbody id="rows"></tbody></table></div>
- </details>
+ <div class="grow"></div>
+ <div class="row">
+  <label class="small mut">Batas unfollow per hari
+   <input id="limit" type="number" min="1" max="100"></label>
+ </div>
+ <p class="mut small">Klik Unfollow tetap tanganmu sendiri di tombol asli TikTok. Aplikasi tidak pernah mengklik follow/unfollow/chat, tidak mengambil cookie/token, dan berhenti sendiri kalau batas harian tercapai.</p>
 </div>
+
 <div id="stage">
-<div id="tabs">
-<button id="tabTracker" class="on">📊 Tracker</button>
-<button id="tabFollow">⚡ Mega Follow</button>
-<button id="tabLog">🧪 Log belajar follow</button>
+ <div id="bar">
+  <div class="grow">
+   <div id="barTitle">Pilih akun, lalu pencet Ambil daftar</div>
+   <div class="mut small" id="barSub">Login tersimpan per akun, update tidak login ulang.</div>
+  </div>
+  <span id="barBtns" class="row"></span>
+ </div>
+ <div id="panelBody">
+  <ol class="steps">
+   <li><b>Pilih akun</b> di kiri (@semenitau, @lilache07, atau tambah sendiri).</li>
+   <li>Pencet <b>Ambil daftar</b>. Aplikasi membaca daftar Following dan Followers dari profilmu, lalu menyusun yang tidak follback dari yang paling lama.</li>
+   <li>Profil orang pertama muncul di sini. <b>Tap tombol Following bergaris hijau</b> buat unfollow, tekan konfirmasi TikTok kalau muncul. Aplikasi deteksi sendiri dan lanjut ke berikutnya, tidak usah pencet selesai.</li>
+  </ol>
+ </div>
 </div>
-<div class="tabpage open" id="pageTracker">
-<div class="row"><b style="font-size:17px">Dashboard tracker per akun</b><span class="grow"></span>
-<button id="btnAddTracker">+ Tambah akun</button>
-<button id="btnCounts">↻ Refresh count</button></div>
-<div id="dash"></div>
-<div id="trackerPanel"><div class="thead"><span class="badge">👤</span><span class="handle" id="trackerTitle">Profil akun</span><span class="grow"></span>
-<button id="btnGrabFollowing">Ambil daftar Following</button>
-<button id="btnGrabFollowers">Ambil daftar Followers</button>
-<button id="btnTrackerClose">Tutup ✕</button></div>
-<div class="tbody" id="trackerBody">memuat…</div></div>
-</div>
-<div class="tabpage" id="pageFollow">
-<div class="row"><b style="font-size:17px">Mega Follow — antrean live, tap Follow manual, auto-next</b><span class="grow"></span><button id="btnChat" class="blue">💬 Buka panel chat live</button></div>
-<div id="gridWrap" class="open" style="flex:1;height:auto"><div id="grid" style="height:100%"></div></div>
-</div>
-<div class="tabpage" id="pageLog">
-<div class="row"><b style="font-size:17px">Log belajar follow</b><span class="grow"></span>
-<button id="btnExportLog">Ekspor log</button>
-<button id="btnClearLog">Bersihkan</button></div>
-<p class="mut small">Hipotesis jujur sejauh ini: <b>follow lewat web ditolak server TikTok diam-diam</b> (tombol berubah Following tapi Following count tidak nambah), sedangkan <b>unfollow jalan</b>. Log ini mencatat tiap tap Follow manualmu: tombol berubah atau tidak, count sebelum/sesudah, berhasil/ditolak — biar kamu bisa pelajari polanya sendiri (jeda antar follow, akun, jam). Ini observasi saja, bukan bypass.</p>
-<div id="logList" style="overflow-y:auto"></div>
-</div>
-<div id="chatPanel"><div class="thead"><span class="badge">💬</span><span class="handle">Chat live — ketik &amp; kirim sendiri</span><span class="grow"></span>
-<button id="btn999" class="primary">Salin 999</button>
-<button id="btnChatClose">Tutup ✕</button></div>
-<div class="tbody" id="chatBody">memuat halaman live…</div></div></div>
-<div id="toast"></div>
+
 <script>
-let S=null,paceUntil=0,tileKey='',queueKey='',lastRects='',chatOpen=false,lastChatRect='',trackerOpen=false,lastTrackerRect='',dashKey='';
+let S=null,lastRect='',paceTimer=null;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function send(o){window.__TAURI__.core.invoke('ipc',{msg:JSON.stringify(o)})}
-function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',2400)}
-setInterval(()=>{const r=Math.ceil((paceUntil-Date.now())/1000);$('pace').textContent=r>0?'jeda '+r+' dtk':'jeda siap'},250);
-function sendRects(){
- const rects=[...document.querySelectorAll('#grid .tbody')].map(el=>{
-  const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height]});
- const key=JSON.stringify(rects.map(r=>r.map(v=>Math.round(v))));
- if(key!==lastRects){lastRects=key;send({cmd:'rects',rects})}
- if(trackerOpen){const el=$('trackerBody');if(el){const r=el.getBoundingClientRect();
-  const cr=[r.x,r.y,r.width,r.height];const ck=JSON.stringify(cr.map(v=>Math.round(v)));
-  if(ck!==lastTrackerRect){lastTrackerRect=ck;send({cmd:'trackerRect',rect:cr})}}}
- if(chatOpen){const el=$('chatBody');if(el){const r=el.getBoundingClientRect();
-  const cr=[r.x,r.y,r.width,r.height];const ck=JSON.stringify(cr.map(v=>Math.round(v)));
-  if(ck!==lastChatRect){lastChatRect=ck;send({cmd:'chatRect',rect:cr})}}}
+function send(o){
+ const el=$('panelBody'),r=el.getBoundingClientRect();
+ o.rect=[r.x,r.y,r.width,r.height];
+ if(window.__TAURI__)window.__TAURI__.core.invoke('ipc',{msg:JSON.stringify(o)});
 }
-function openTracker(index,handle){
- trackerOpen=true;lastTrackerRect='';
- $('trackerPanel').className='open';$('pageTracker').classList.add('tracker-open');
- $('trackerTitle').textContent=handle?('Profil @'+handle+' — unfollow tap manual di sini'):'Profil akun — login sekali, tersimpan per akun';
- requestAnimationFrame(()=>{const r=$('trackerBody').getBoundingClientRect();
-  send({cmd:'trackerOpen',index,handle,rect:[r.x,r.y,r.width,r.height]});sendRects()});
+function sendRect(){
+ if(!S||!S.purpose)return;
+ const r=$('panelBody').getBoundingClientRect();
+ const rect=[r.x,r.y,r.width,r.height];
+ const key=JSON.stringify(rect.map(v=>Math.round(v)));
+ if(key!==lastRect){lastRect=key;send({cmd:'rect'})}
 }
-function closeTracker(){trackerOpen=false;$('trackerPanel').className='';$('pageTracker').classList.remove('tracker-open');send({cmd:'trackerClose'});tileKey='';if(S)render(S)}
-function chatHost(){return ($('host').value.trim()||(S&&S.host)||'')}
-function setChat(open){
- chatOpen=open;lastChatRect='';
- $('chatPanel').className=open?'open':'';$('pageFollow').classList.toggle('chat-open',open);
- $('btnChat').textContent=open?'💬 Tutup panel chat live':'💬 Buka panel chat live';
- tileKey=''; // paksa grid gambar ulang, rect tile berubah
- if(open){const h=chatHost();if(!h){toast('Isi host live dulu');chatOpen=false;$('chatPanel').className='';$('pageFollow').classList.remove('chat-open');return}
-  requestAnimationFrame(()=>{const r=$('chatBody').getBoundingClientRect();
-   send({cmd:'chatOpen',host:h,rect:[r.x,r.y,r.width,r.height]});sendRects()});}
- else send({cmd:'chatClose'});
- if(S)render(S);
-}
-window.addEventListener('resize',()=>requestAnimationFrame(sendRects));
+window.addEventListener('resize',()=>requestAnimationFrame(sendRect));
+
 window.render=function(s){S=s;
- $('acc').innerHTML=s.accounts.map((a,i)=>`<option value="${i}" ${i===s.active?'selected':''}>${esc(a)}</option>`).join('');
- $('counter').textContent=s.today+'/'+s.limit+' hari ini';
- $('counter').className='pill '+(s.today>=s.limit?'bad':s.today>=s.limit*.8?'warn':'ok');
- $('queuePill').textContent='antrean '+s.queue;
- $('followingPill').textContent=s.following==null
-  ?'following @'+(s.followingHandle||'?')+': tidak terbaca'
-  :'following @'+s.followingHandle+': '+s.following+(s.followingDelta!=null?' ('+(s.followingDelta>=0?'+':'')+s.followingDelta+' sesi ini)':'');
- $('lastFollow').textContent=s.lastFollowStatus||'';
- $('lanes').value=String(s.lanes);
- $('btnUndo').disabled=!s.canUndo;
- $('btnBatch').disabled=!s.queue;
- const st={idle:'belum jalan — isi host lalu Mulai',connecting:'menghubungkan ke live @'+s.host+'…',
-  live:'LIVE @'+s.host+' · '+s.comments+' komen terbaca',
-  ended:'live berakhir',error:'error: '+s.error}[s.status]||s.status;
- $('status').innerHTML='<span class="pill '+(s.status==='live'?'ok':s.status==='error'?'bad':'warn')+'">'+esc(st)+'</span>';
+ $('accounts').innerHTML=s.accounts.map(a=>`
+  <button class="accbtn ${a.active?'on':''}" data-acc="${a.index}">
+   <span class="u">@${esc(a.username)}</span>${a.active?' <span class="pill ok">dipakai</span>':''}
+   <div class="meta">daftar terbaca: following ${a.followingSnap} · followers ${a.followersSnap}${a.snapshotDate?' · '+esc(a.snapshotDate):''}<br>
+   unfollow hari ini ${a.todayCount}/${a.dailyLimit}</div>
+  </button>`).join('');
+ document.querySelectorAll('[data-acc]').forEach(b=>b.onclick=()=>send({cmd:'selectAccount',index:+b.dataset.acc}));
+ $('queuePill').textContent='antrean '+s.queueCount+' orang';
+ $('todayPill').textContent='hari ini '+s.todayCount+'/'+s.dailyLimit;
+ $('todayPill').className='pill '+(s.limitReached?'bad':'ok');
+ $('sessionPill').textContent='sesi ini '+s.sessionDone+' ter-unfollow';
+ $('limit').value=s.dailyLimit;
+ $('btnGrab').disabled=s.limitReached;
+ $('msg').textContent=s.message||'';
+ $('msg').className=s.message?'show':'';
+ $('queueList').innerHTML=s.queuePreview.map((h,i)=>`
+  <div class="qrow"><span class="pos ${i===0?'first':''}">${i+1}</span><b>@${esc(h)}</b></div>`).join('')
+  ||'<p class="mut small">Belum ada antrean. Pencet Ambil daftar dulu.</p>';
 
- // Tile grid: dibangun ulang hanya kalau isi lane berubah.
- const lanes=s.queueList.slice(0,s.lanes);
- const key=s.lanes+'|'+lanes.map(t=>t.handle).join(',');
- if(key!==tileKey){tileKey=key;
-  $('grid').style.gridTemplateColumns=s.lanes===1?'1fr':'1fr 1fr';
-  $('grid').style.gridTemplateRows=s.lanes<=2?'1fr':'1fr 1fr';
-  let html='';
-  for(let i=0;i<s.lanes;i++){const t=lanes[i];
-   html+=t?`<div class="tile" id="tile${i}">
-    <div class="thead"><span class="badge">${i+1}</span>
-     ${t.avatar?`<img src="${esc(t.avatar)}" onerror="this.style.display='none'">`:''}
-     <span class="handle">@${esc(t.handle)}</span><span class="grow"></span>
-     <button title="Muat ulang profil ini" onclick="send({cmd:'reload',handle:'${esc(t.handle)}'})">↻</button>
-     <button class="primary" onclick="mark('${esc(t.handle)}',true)">✓ Sudah</button>
-     <button onclick="mark('${esc(t.handle)}',false)">Skip</button></div>
-    <div class="tbody">memuat profil @${esc(t.handle)}…</div></div>`
-   :`<div class="tile"><div class="thead"><span class="badge">${i+1}</span><span class="mut">kosong</span></div>
-     <div class="tbody">${s.status==='live'?'Menunggu yang komen fb / 999 / done…':'Antrean kosong — mulai baca live.'}</div></div>`;
-  }
-  $('grid').innerHTML=html;
+ const bar=$('bar'),btns=$('barBtns');
+ bar.className=s.purpose?'on':'';
+ if(s.purpose==='queue'&&s.current){
+  $('barTitle').textContent='Tap Following buat unfollow @'+s.current;
+  $('barSub').textContent='Tombolnya bergaris hijau di profil bawah. Sisa antrean '+s.queueCount+' orang.';
+  btns.innerHTML='<button id="btnSkip">Skip</button><button id="btnKeep" class="blue">Pertahankan</button><button id="btnClose">Tutup</button>';
+  $('btnSkip').onclick=()=>send({cmd:'skip'});
+  $('btnKeep').onclick=()=>send({cmd:'keep'});
+ }else if(s.purpose==='grab'){
+  $('barTitle').textContent='Mengambil daftar @'+s.activeUsername+'…';
+  $('barSub').textContent='Kalau daftarnya tidak terbuka sendiri: tap angka Following/Followers di profil, lalu tombol Baca di sini.';
+  btns.innerHTML='<button id="btnReadFollowing">Baca Following</button><button id="btnReadFollowers">Baca Followers</button><button id="btnClose">Tutup</button>';
+  $('btnReadFollowing').onclick=()=>send({cmd:'grabManual',kind:'following'});
+  $('btnReadFollowers').onclick=()=>send({cmd:'grabManual',kind:'followers'});
+ }else if(s.purpose==='login'){
+  $('barTitle').textContent='Login @'+s.activeUsername;
+  $('barSub').textContent='Scan QR / login sekali saja, tersimpan di folder akun ini. Habis itu pencet Ambil daftar.';
+  btns.innerHTML='<button id="btnClose">Tutup</button>';
+ }else if(s.queueCount>0&&!s.limitReached){
+  $('barTitle').textContent='Antrean siap: '+s.queueCount+' orang tidak follback';
+  $('barSub').textContent='Mulai dari @'+(s.current||'')+', yang paling lama.';
+  btns.innerHTML='<button id="btnStart" class="primary">Mulai unfollow</button>';
+  $('btnStart').onclick=()=>send({cmd:'startQueue'});
+ }else{
+  $('barTitle').textContent=s.limitReached?'Batas harian tercapai':'Pilih akun, lalu pencet Ambil daftar';
+  $('barSub').textContent=s.limitReached?'Istirahat dulu, lanjut besok.':'Login tersimpan per akun, update tidak login ulang.';
+  btns.innerHTML='';
  }
- lanes.forEach((t,i)=>{const el=$('tile'+i);if(el)el.className='tile '+(t.ready?'ready':'loading')});
- requestAnimationFrame(sendRects);
+ const close=$('btnClose');if(close)close.onclick=()=>{lastRect='';send({cmd:'closePanel'})};
 
- // Antrean visual: posisi lane / preload / menunggu.
- const qk=s.queueList.map(t=>t.handle+(t.ready?'1':'0')).join(',')+'|'+s.lanes;
- if(qk!==queueKey){queueKey=qk;
-  $('queue').innerHTML=s.queueList.map((t,i)=>`<div class="qrow">
-   <span class="pos ${i<s.lanes?'lane':i<s.lanes+2?'pre':''}">${i+1}</span>
-   ${t.avatar?`<img src="${esc(t.avatar)}" onerror="this.style.display='none'">`:''}
-   <div class="grow"><b>@${esc(t.handle)}</b><div class="c">“${esc(t.comment)}”</div></div>
-   <span class="dot ${t.ready?'ok':''}" title="${t.ready?'profil siap':'memuat'}"></span></div>`).join('')
-   ||'<p class="mut small">Belum ada target. Yang komen fb/999/done masuk sendiri.</p>';
- }
- const dk=JSON.stringify(s.dashboards||[]);
- if(dk!==dashKey){dashKey=dk;
-  $('dash').innerHTML=(s.dashboards||[]).map(d=>`<div class="dcard ${d.active?'active':''}">
-   <h3>@${esc(d.username||d.name)} ${d.active?'<span class="pill ok">aktif</span>':''}</h3>
-   <div class="dstats">
-    <span class="pill blue">Following ${d.followingCount==null?'tidak terbaca':d.followingCount}</span>
-    <span class="pill blue">Followers ${d.followersCount==null?'tidak terbaca':d.followersCount}</span>
-    <span class="pill warn">Belum follback ${d.notfbCount}${d.delta!=null?' ('+(d.delta>=0?'+':'')+d.delta+' dari snapshot lalu)':''}</span>
-   </div>
-   <div class="mut small">Snapshot ${d.snapshotDate?esc(d.snapshotDate):'belum ada'} · following terbaca ${d.followingSnap} · followers terbaca ${d.followersSnap}</div>
-   <div class="row" style="margin-top:8px">
-    <button class="primary" onclick="openTracker(${d.index},'')">Login / profil akun</button>
-    <button onclick="send({cmd:'account',index:${d.index}})">Aktifkan</button>
-    <button onclick="if(confirm('Hapus akun @${esc(d.username)} dari tracker?'))send({cmd:'deleteAccount',index:${d.index}})">Hapus</button>
-   </div>
-   <div class="dlist">${d.list.map(t=>`<div class="qrow"><div class="grow"><b>@${esc(t.handle)}</b><div class="c">${t.since?'difollow '+esc(t.since):'sejak tidak diketahui'}</div></div><button onclick="openTracker(${d.index},'${esc(t.handle)}')">Buka</button></div>`).join('')
-    ||'<p class="mut small">Belum ada daftar. Login akunnya, buka daftar Following di profil, lalu Ambil daftar Following. Ulangi buat Followers.</p>'}</div>
-  </div>`).join('');
- }
- $('snapInfo').textContent=s.snapshotDate?('snapshot '+s.snapshotDate+' · following '+s.followingSnap+' · followers '+s.followersSnap):'belum ada snapshot — pakai data lokal';
- $('tracker').innerHTML=(s.tracker||[]).map(t=>`<div class="qrow"><div class="grow"><b>@${esc(t.handle)}</b><div class="c">${t.since?'difollow '+esc(t.since):'tanggal tidak diketahui'}</div></div><button onclick="send({cmd:'openProfile',handle:'${esc(t.handle)}'})">Buka</button></div>`).join('')
-  ||'<p class="mut small">Tidak ada yang belum followback di data saat ini.</p>';
- $('logList').innerHTML=(s.followLog||[]).map(l=>`<div class="qrow"><span class="pill ${l.result==='berhasil'?'ok':l.result==='ditolak'?'bad':'warn'}">${esc(l.result)}</span><div class="grow"><b>@${esc(l.target)}</b> <span class="mut">dari @${esc(l.account)} · ${esc(l.time)}</span><div class="c">tombol ${l.buttonChanged?'berubah Following':'tetap'} · following ${l.before==null?'?':l.before} → ${l.after==null?'?':l.after}</div></div></div>`).join('')
-  ||'<p class="mut small">Belum ada percobaan follow tercatat. Tap Follow manual di tab Mega Follow, hasilnya masuk sini.</p>';
- $('tpl').textContent=s.template;
- $('limit').value=s.limit;$('paceIn').value=s.pace;
- $('statBox').innerHTML=`<b>${esc(s.accounts[s.active]||'')}</b>
-  <p class="small">Sudah follow ${s.followed} · followback ${s.followback} · rate ${s.followed?Math.round(s.followback/s.followed*100):0}% · antrean ${s.queue}</p>`;
- $('rows').innerHTML=s.rows.map(r=>`<tr><td>@${esc(r.handle)}</td><td>${esc(r.status)}</td><td>${esc(r.comment||'')}</td></tr>`).join('')
-  ||'<tr><td colspan="3" class="mut">Belum ada data.</td></tr>';
+ // Countdown jeda antar unfollow.
+ clearInterval(paceTimer);
+ if(s.waitingPace&&s.paceUntilMs>Date.now()){
+  $('paceBox').className='show';
+  const tick=()=>{const left=Math.max(0,Math.ceil((s.paceUntilMs-Date.now())/1000));
+   $('paceNum').textContent=left;if(left<=0)$('paceBox').className='';};
+  tick();paceTimer=setInterval(tick,250);
+ }else $('paceBox').className='';
+ requestAnimationFrame(sendRect);
 };
-function pace(){if(S)paceUntil=Date.now()+(S.pace||0)*1000}
-function mark(handle,done){pace();send({cmd:done?'done':'skip',handle})}
-function batch(){if(S&&S.queue){pace();send({cmd:'batchDone'})}}
-$('btnBatch').onclick=batch;
-$('btnUndo').onclick=()=>send({cmd:'undo'});
-$('btnReload').onclick=()=>send({cmd:'reload'});
-$('lanes').onchange=e=>{tileKey='';send({cmd:'lanes',value:+e.target.value})};
-$('btnTrackerClose').onclick=closeTracker;
-$('btnGrabFollowing').onclick=()=>{toast('Membaca daftar Following yang tampil… scroll otomatis ±15 dtk');send({cmd:'trackerGrab',kind:'following'})};
-$('btnGrabFollowers').onclick=()=>{toast('Membaca daftar Followers yang tampil… scroll otomatis ±15 dtk');send({cmd:'trackerGrab',kind:'followers'})};
-$('btnAddTracker').onclick=()=>{const v=prompt('Username TikTok akun baru, contoh @semenitau');if(v)send({cmd:'addTrackerAccount',username:v})};
-$('btnCounts').onclick=()=>send({cmd:'refreshCounts'});
-$('btnChat').onclick=()=>setChat(!chatOpen);
-$('btnChatClose').onclick=()=>setChat(false);
-$('btn999').onclick=async()=>{try{await navigator.clipboard.writeText('999');toast('999 tersalin — paste Ctrl+V di kolom chat, lalu kirim sendiri')}catch(e){toast('Ketik 999 manual di kolom chat')}};
-$('btnStart').onclick=()=>{const h=$('host').value.trim();if(!h)return toast('Isi link live / username host dulu');send({cmd:'start',host:h})};
-$('btnStop').onclick=()=>send({cmd:'stop'});
-$('host').addEventListener('keydown',e=>{if(e.key==='Enter')$('btnStart').click()});
-$('acc').onchange=e=>send({cmd:'account',index:+e.target.value});
-$('btnCopy').onclick=async()=>{if(!S)return;try{await navigator.clipboard.writeText(S.template);toast('Komen tersalin: '+S.template)}catch(e){toast(S.template)}send({cmd:'nextTemplate'})};
-$('btnSnapshot').onclick=()=>{send({cmd:'snapshot',following:$('followingList').value,followers:$('followers').value});toast('Snapshot disimpan')};
-$('btnMatch').onclick=()=>send({cmd:'match',text:$('followers').value});
-$('limit').onchange=e=>send({cmd:'limit',value:+e.target.value});
-$('paceIn').onchange=e=>send({cmd:'pace',value:+e.target.value});
-$('btnAddAcc').onclick=()=>{const v=prompt('Nama akun pencatatan, contoh @semenitau');if(v)send({cmd:'addAccount',name:v})};
-document.addEventListener('keydown',e=>{
- if(e.repeat||/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))return;
- if(e.code==='Space'){e.preventDefault();batch()}
- else if(/^Digit[1-6]$/.test(e.code)&&S){const t=S.queueList[+e.code.slice(5)-1];
-  if(t&&+e.code.slice(5)<=S.lanes)mark(t.handle,!e.shiftKey)}
- else if(e.ctrlKey&&e.key.toLowerCase()==='z')send({cmd:'undo'});
- else if(e.key.toLowerCase()==='r')send({cmd:'reload'});
-});
+
+$('btnGrab').onclick=()=>{lastRect='';send({cmd:'grab'})};
+$('btnLogin').onclick=()=>{lastRect='';send({cmd:'openLogin'})};
+$('btnAdd').onclick=()=>{const v=$('newAcc').value.trim();if(v){send({cmd:'addAccount',username:v});$('newAcc').value=''}};
+$('newAcc').addEventListener('keydown',e=>{if(e.key==='Enter')$('btnAdd').click()});
+$('btnDel').onclick=()=>{if(S&&confirm('Hapus @'+S.activeUsername+' dari aplikasi? Folder loginnya tidak ikut terhapus.'))
+ send({cmd:'deleteAccount',index:S.active})};
+$('limit').onchange=e=>send({cmd:'setLimit',value:+e.target.value});
 document.addEventListener('click',e=>{if(e.target.tagName==='BUTTON')e.target.blur()});
-$('pageFollow').appendChild($('chatPanel'));
-function setTab(name){
- ['Tracker','Follow','Log'].forEach(n=>{
-  $('tab'+n).className=n===name?'on':'';
-  $('page'+n).className='tabpage'+(n===name?' open':'');
- });
- tileKey='';dashKey='';lastTrackerRect='';lastChatRect='';
- if(S)render(S);
-}
-$('tabTracker').onclick=()=>setTab('Tracker');
-$('tabFollow').onclick=()=>setTab('Follow');
-$('tabLog').onclick=()=>setTab('Log');
-$('btnClearLog').onclick=()=>{if(confirm('Bersihkan log belajar?'))send({cmd:'clearLog'})};
-$('btnExportLog').onclick=async()=>{
- const lines=(S&&S.followLog||[]).map(l=>[l.time,l.account,l.target,l.buttonChanged?'tombol-berubah':'tombol-tetap',l.before,l.after,l.result].join('\t')).join('\n');
- const text='tanggal\takun\ttarget\ttombol\tsebelum\tsesudah\thasil\n'+lines;
- try{await navigator.clipboard.writeText(text);toast('Log tersalin, paste di mana saja')}catch(e){toast('Gagal menyalin log')}
-};
 send({cmd:'ready'});
 </script></body></html>
